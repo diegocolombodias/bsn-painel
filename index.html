@@ -132,6 +132,29 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
   <button id="btnTheme" title="Tema">Tema: auto</button>
 </header>
 
+<div id="escolha" hidden style="margin:10px 20px 0;padding:12px 14px;border:1px solid var(--border);border-radius:8px;background:var(--surface-1);color:var(--text-primary)">
+  <div style="font-weight:600;margin-bottom:8px">Escolha o dispositivo</div>
+  <div style="display:flex;flex-direction:column;gap:8px;max-width:640px">
+    <button id="escReal" style="text-align:left;padding:8px 12px">Pulseira BSN real (Bluetooth)
+      <span class="muted">— abre a lista de pulseiras do navegador</span></button>
+    <button id="escDemo" style="text-align:left;padding:8px 12px"><b>BSN-DEMO · pulseira virtual</b>
+      <span style="color:var(--warning);font-weight:600">DEMONSTRAÇÃO</span>
+      <span class="muted">— dados simulados no navegador, só para conhecer a interface</span></button>
+  </div>
+  <div class="note" id="escNota"></div>
+</div>
+<div id="avisoDemo" hidden role="status" style="margin:10px 20px 0;padding:10px 14px;border:2px solid var(--warning);border-radius:8px;background:var(--surface-1);color:var(--text-primary)">
+  <b>DEMONSTRAÇÃO · pulseira virtual.</b> Os dados são simulados no navegador; nenhuma pulseira real está conectada.
+  Serve só para conhecer a interface: nada aqui é medida.
+  <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;font-size:13px">
+    Simular:
+    <button data-cena="parada">Parada na mesa</button>
+    <button data-cena="livre">Movimento livre</button>
+    <button data-cena="giro">3 voltas sobre a mesa</button>
+    <span class="muted" id="demoCena"></span>
+  </div>
+</div>
+<div class="note" id="avisoCal" hidden role="status" style="margin:10px 20px 0;padding:10px 14px;border:1px solid var(--warning);border-radius:8px;background:var(--surface-1);color:var(--text-primary)"></div>
 <div class="note" id="aviso" hidden style="margin:10px 20px 0;padding:10px 14px;border:1px solid var(--border);border-radius:8px;background:var(--surface-1);color:var(--text-primary)"></div>
 
 <div class="filters" id="filters">
@@ -227,6 +250,18 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
           com a escala do card Giroscópio. Os horários são do PC, então esta fonte é só indicativa.</div>
       </div>
     </div>
+    <div id="gsfBox" hidden style="margin-top:12px;padding:10px 14px;border:1px dashed var(--warning);border-radius:8px">
+      <div><b>Manutenção · fator do giroscópio gravado na pulseira</b></div>
+      <div class="note" style="margin-top:4px">Corrige a escala do giroscópio desta pulseira (o erro que acumula a cada volta).
+        Faça o teste de giro acima com pelo menos 2 voltas, fonte heading ou euler.yaw, pare na marca e clique em Parar.
+        O fator novo = fator em uso ÷ razão. Ele vale a partir da próxima conexão; depois repita o giro (razão ≈ 1,000).</div>
+      <div style="margin-top:8px" id="gsfInfo">—</div>
+      <div class="tools" style="margin-top:8px">
+        <button id="gsfWrite" disabled>Gravar fator na pulseira</button>
+        <button id="gsfDefault" disabled>Restaurar padrão (10000)</button>
+      </div>
+      <div class="note" id="gsfMsg" aria-live="polite"></div>
+    </div>
   </section>
 
   <section class="card">
@@ -313,6 +348,7 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 
 <script src="bsn_filtros.js"></script>
 <script src="bsn_ble.js"></script>
+<script src="bsn_demo.js"></script>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -619,10 +655,86 @@ $("spinStart").onclick = () => {
   spin.running = !spin.running;
   if (spin.running) spinReset();
   $("spinStart").textContent = spin.running ? "Parar" : "Iniciar";
-  renderSpin();
+  renderSpin(); renderGsf();
 };
 $("spinReset").onclick = spinReset;
 spinReset();
+
+// ------------------------------------------------------------------ fator do giroscópio (manutenção)
+// Só aparece com ?manutencao na URL. Grava na pulseira (firmware _gsf) o fator de escala do giroscópio
+// do DMP (×10000), calculado do teste de giro: novo = em uso / razão. Vale na próxima conexão.
+const MANUTENCAO = /[?&#]manutencao\b/.test(location.search + location.hash);
+const GSF = { min: 8000, max: 13000, padrao: 10000, razaoMin: 0.85, razaoMax: 1.15, voltasMin: 2 };
+let gsfPendente = null, gsfTimer = null, gsfOcupado = false;
+function gsfProposta() {
+  const sf = status.gyro_sf;
+  if (status.state !== "conectado") return { erro: "conecte a pulseira" };
+  if (!sf) return { erro: "esta pulseira não tem o firmware com fator configurável (_gsf)" };
+  if (spin.running) return { erro: "termine o teste de giro (Parar)" };
+  const turns = parseFloat($("spinTurns").value) || 0, src = $("spinSrc").value;
+  if (!["heading", "euler"].includes(src)) return { erro: "use a fonte heading ou euler.yaw no teste de giro" };
+  if (turns < GSF.voltasMin) return { erro: `faça o teste com pelo menos ${GSF.voltasMin} voltas` };
+  const acc = Math.abs(spin.acc[src] || 0);
+  if (!acc) return { erro: "faça o teste de giro primeiro" };
+  const razao = acc / (360 * turns);
+  if (razao < GSF.razaoMin || razao > GSF.razaoMax)
+    return { erro: `razão ${fmt(razao, 3)} fora de ${fmt(GSF.razaoMin, 2)}–${fmt(GSF.razaoMax, 2)}: confira as voltas e repita o giro` };
+  const novo = Math.round(sf.active / razao);
+  if (novo < GSF.min || novo > GSF.max) return { erro: `fator ${novo} fora da faixa da pulseira (${GSF.min}–${GSF.max})` };
+  return { razao, novo };
+}
+function renderGsf() {
+  $("gsfBox").hidden = !MANUTENCAO;
+  if (!MANUTENCAO) return;
+  const sf = status.gyro_sf, con = status.state === "conectado";
+  $("gsfInfo").textContent = !con ? "Pulseira desconectada." : !sf ? "Esta pulseira não tem o firmware com fator configurável (_gsf)."
+    : `Em uso: ${sf.active} · gravado: ${sf.stored ?? "nenhum (padrão do firmware)"}` +
+      (sf.stored && sf.stored !== sf.active ? " · o gravado vale a partir da próxima conexão: desconecte e conecte de novo." : "");
+  const p = gsfProposta();
+  if (gsfPendente == null) {
+    $("gsfWrite").textContent = p.erro ? "Gravar fator na pulseira" : `Gravar fator na pulseira (${p.novo})`;
+    $("gsfDefault").textContent = `Restaurar padrão (${GSF.padrao})`;
+  }
+  $("gsfWrite").disabled = gsfOcupado || !!p.erro;
+  $("gsfWrite").title = p.erro || `razão ${fmt(p.razao, 3)} → ${sf.active} ÷ ${fmt(p.razao, 4)} = ${p.novo}`;
+  $("gsfDefault").disabled = gsfOcupado || !con || !sf || sf.active === GSF.padrao && (sf.stored ?? GSF.padrao) === GSF.padrao;
+}
+async function gsfGravar(valor) {
+  if (backend) return backend.post("/api/gyro_sf", { value: valor });
+  const r = await fetch("/api/gyro_sf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value: valor }) });
+  const j = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
+  if (!j.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j.gyro_sf;
+}
+// dois cliques, sem caixa de diálogo: o primeiro mostra a conta, o segundo (em até 10 s) grava
+function gsfClique(btn, valor, rotulo) {
+  if (gsfPendente !== btn.id) {
+    clearTimeout(gsfTimer);
+    gsfPendente = btn.id;
+    btn.textContent = `Confirmar: gravar ${valor}?`;
+    $("gsfMsg").textContent = rotulo;
+    gsfTimer = setTimeout(() => { gsfPendente = null; $("gsfMsg").textContent = ""; renderGsf(); }, 10000);
+    return;
+  }
+  clearTimeout(gsfTimer); gsfPendente = null; gsfOcupado = true; renderGsf();
+  $("gsfMsg").textContent = "gravando…";
+  gsfGravar(valor).then(() => {
+    $("gsfMsg").textContent = `Fator ${valor} gravado. Desconecte e conecte de novo para ele valer (o LED branco volta a piscar), ` +
+      "depois repita o teste de giro: a razão deve ficar perto de 1,000.";
+  }, (e) => { $("gsfMsg").textContent = `Não gravou: ${e.message}`; })
+    .finally(() => { gsfOcupado = false; renderGsf(); });
+}
+$("gsfWrite").onclick = () => {
+  const p = gsfProposta();
+  if (p.erro) return;
+  gsfClique($("gsfWrite"), p.novo, `Razão ${fmt(p.razao, 3)}: ${status.gyro_sf.active} ÷ ${fmt(p.razao, 4)} = ${p.novo}. Clique de novo para gravar.`);
+};
+$("gsfDefault").onclick = () => gsfClique($("gsfDefault"), GSF.padrao, "Volta ao fator original da InvenSense/CPqD (sem correção). Clique de novo para gravar.");
+if (MANUTENCAO) {
+  const tag = document.createElement("span");
+  tag.className = "pill"; tag.style.color = "var(--warning)"; tag.textContent = "modo de manutenção";
+  $("status").after(tag);
+}
 
 // ------------------------------------------------------------------ calibration
 // Q: rotação fixa (sensor -> placa) que leva a gravidade medida em repouso para +Z.
@@ -889,7 +1001,33 @@ const STATE_UI = {
   conectado: ["●", "--good"], conectando: ["◌", "--warning"], procurando: ["◌", "--warning"],
   erro: ["✕", "--critical"], desconectado: ["○", "--text-secondary"],
 };
+// Calibração da BSN ao conectar (firmware do CPqD, main.c): autoteste da IMU, que grava o bias nos
+// registradores, e 30 s fixos de LED branco piscando enquanto o DMP refina o bias do giroscópio.
+// Depois o LED fica verde. O autoteste supõe a gravidade toda no eixo Z: pulseira parada e deitada.
+const CAL_S = 30;
+let calInicio = null, calTimer = null;
+function avisoCal() {
+  const a = $("avisoCal");
+  if (calInicio == null) { a.hidden = true; return; }
+  const falta = Math.max(0, CAL_S - Math.floor((Date.now() - calInicio) / 1000));
+  a.hidden = false;
+  if (falta > 0) {
+    a.style.borderColor = "var(--warning)";
+    a.innerHTML = `<b>Calibrando a BSN: mais ${falta} s.</b> Deixe a pulseira <b>parada e deitada</b> sobre a mesa ` +
+      `(face para cima ou para baixo) enquanto o LED branco pisca. Os dados já aparecem, mas espere o fim para gravar medidas.`;
+  } else {
+    a.style.borderColor = "var(--good)";
+    a.innerHTML = "<b>Calibração concluída</b> (LED verde): pode mover a pulseira e gravar.";
+    clearInterval(calTimer); calTimer = null;
+    setTimeout(() => { if (calInicio != null && !calTimer) { calInicio = null; avisoCal(); } }, 8000);
+  }
+}
 function onStatus(s) {
+  if (s.state === "conectado" && status.state !== "conectado") {
+    calInicio = Date.now(); clearInterval(calTimer); calTimer = setInterval(avisoCal, 1000); avisoCal();
+  } else if (s.state !== "conectado" && calInicio != null) {
+    calInicio = null; clearInterval(calTimer); calTimer = null; avisoCal();
+  }
   const prevStreams = JSON.stringify(status.streams), prevAvail = JSON.stringify(status.available);
   status = s;
   const [ico, col] = STATE_UI[s.state] || ["?", "--text-secondary"];
@@ -913,6 +1051,10 @@ function onStatus(s) {
   }
   renderInfo(s.info || {});
   renderFilter(s.filter);
+  renderGsf();
+  $("avisoDemo").hidden = !(s.demo && s.state !== "desconectado");
+  if (s.demo) $("demoCena").textContent = { parada: "agora: parada na mesa", livre: "agora: movimento livre",
+    giro: "agora: girando 3 voltas (use o Teste de giro: Iniciar antes, Parar depois)" }[s.cena] || "";
 }
 function buildChecks() {
   const box = $("streamChecks");
@@ -970,7 +1112,10 @@ async function post(path, body) {
   try { await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) }); }
   catch (e) { console.error(e); }
 }
-$("btnConnect").onclick = () => post("/api/connect", { mac: backend ? null : ($("mac").value.trim() || null) });
+$("btnConnect").onclick = () => {
+  if (bleDemo) { $("escolha").hidden = !$("escolha").hidden; return; }
+  post("/api/connect", { mac: backend ? null : ($("mac").value.trim() || null) });
+};
 $("btnDisconnect").onclick = () => post("/api/disconnect");
 $("btnRec").onclick = () => post("/api/record", { on: !status.recording });
 $("btnPause").onclick = () => {
@@ -1000,17 +1145,38 @@ async function iniciar() {
     try { const r = await fetch("/api/state", { cache: "no-store" }); servidor = r.ok && (r.headers.get("Content-Type") || "").includes("json"); } catch { servidor = false; }
   }
   if (servidor) { connectEvents(); return; }
-  backend = new BsnBle.BleBackend();
+  bleReal = new BsnBle.BleBackend();
+  bleDemo = window.BsnDemo ? new BsnDemo.DemoBackend() : null;
+  backend = bleReal;
   $("mac").hidden = true;
-  $("btnConnect").textContent = "Conectar à BSN";
-  if (!backend.suportado) {
+  $("btnConnect").textContent = "Conectar…";
+  if (!bleReal.suportado) {
     const a = $("aviso"); a.hidden = false;
-    a.textContent = window.isSecureContext
+    a.textContent = (window.isSecureContext
       ? "Este navegador não tem Web Bluetooth. Abra esta página no Google Chrome ou no Microsoft Edge (Windows, Linux, macOS ou Android)."
-      : "A conexão Bluetooth só funciona em páginas https (ou localhost).";
+      : "A conexão Bluetooth só funciona em páginas https (ou localhost).") +
+      (bleDemo ? " Para conhecer a interface, use a pulseira virtual de demonstração (Conectar…)." : "");
+    $("escReal").disabled = true;
+    $("escNota").textContent = "Pulseira real indisponível neste navegador (sem Web Bluetooth).";
   }
-  backend.assinar(receber);
+  // só o dispositivo escolhido atualiza a tela
+  for (const b of [bleReal, bleDemo]) if (b) b.assinar((itens) => { if (b === backend) receber(itens); });
+  if (bleDemo && new URLSearchParams(location.search).has("demo")) escolher(bleDemo);
 }
+let bleReal = null, bleDemo = null;
+// Modo navegador: "Conectar…" abre a lista (pulseira real ou virtual). O clique na pulseira real
+// chama o Bluetooth direto (o navegador exige um clique "fresco" para abrir a lista dele).
+function escolher(b) {
+  $("escolha").hidden = true;
+  backend = b;
+  receber([b.status()]);
+  post("/api/connect", {});
+}
+$("escReal").onclick = () => escolher(bleReal);
+$("escDemo").onclick = () => escolher(bleDemo);
+document.querySelectorAll("#avisoDemo [data-cena]").forEach((btn) => {
+  btn.onclick = () => { if (backend === bleDemo) backend.post("/api/demo", { cena: btn.dataset.cena }); };
+});
 function connectEvents() {
   const es = new EventSource("/events");
   es.onmessage = (ev) => {

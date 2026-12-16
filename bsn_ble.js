@@ -5,6 +5,8 @@
 (function (raiz) {
   const u = (s) => `e40f${s}-1fbf-11e8-b467-0ed5f89f718b`;
   const SERV_CONFIG = u("0300"), SERV_MOVIMENTO = u("0400");
+  // fator do giroscópio (só no firmware _gsf; ver embarcado/bsn_gyro_sf.h)
+  const SERV_GSF = u("0600"), CHAR_GSF = u("0601"), GSF_MIN = 8000, GSF_MAX = 13000;
 
   // ------------------------------------------------------------ decodificadores (little-endian)
   const i32 = (d, o) => d.getInt32(o, true), i16 = (d, o) => d.getInt16(o, true), u16 = (d, o) => d.getUint16(o, true);
@@ -80,7 +82,7 @@
       this.ouvintes = [];
       this.estado = "desconectado"; this.erro = "";
       this.dispositivo = null; this.gatt = null; this.chars = {}; this.streams = [];
-      this.bateria = null; this.info = {}; this.taxas = {};
+      this.bateria = null; this.info = {}; this.taxas = {}; this.gsf = null; this.charGsf = null;
       this.smooth = new BsnFiltros.TimeSmoother();
       this.pipeline = new BsnFiltros.MotionPipeline();
       this.usarCal = true; this.rec = null; this.fila = Promise.resolve();
@@ -99,6 +101,7 @@
         case "/api/record": return this.gravar(!!corpo.on);
         case "/api/calibration": return this.salvarCal(corpo.mac, corpo.cal);
         case "/api/filter": return this.configurarFiltro({ ...corpo });
+        case "/api/gyro_sf": return this.gravarGsf(corpo.value);
         default: return Promise.resolve();
       }
     }
@@ -113,6 +116,7 @@
         rates: Object.fromEntries(Object.entries(this.taxas).map(([k, v]) => [k, Math.round(v * 10) / 10])),
         recording: this.rec ? "no navegador (baixa um .zip ao parar)" : null, info: this.info,
         filter: { ...this.pipeline.state(), use_calibration: this.usarCal },
+        gyro_sf: this.gsf || null,
       };
     }
     mudar(estado, erro = "") { this.estado = estado; this.erro = erro; this.emitir([this.status()]); }
@@ -130,7 +134,7 @@
       // requestDevice precisa ser chamado direto do clique, antes de qualquer await
       const pedido = navigator.bluetooth.requestDevice({
         filters: [{ namePrefix: "BIOX" }, { namePrefix: "Biox" }, { services: [SERV_MOVIMENTO] }],
-        optionalServices: [SERV_MOVIMENTO, SERV_CONFIG, "battery_service"],
+        optionalServices: [SERV_MOVIMENTO, SERV_CONFIG, "battery_service", SERV_GSF],
       });
       this.mudar("procurando");
       return pedido.then((d) => {
@@ -163,6 +167,7 @@
             try { this.chars[f.key] = await mov.getCharacteristic(f.uuid); } catch { /* fluxo ausente neste firmware */ }
           }
           this.info = await this.lerInfo();
+          this.gsf = await this.lerGsf();
           this.pipeline.reset(); this.aplicarCal();
           // o firmware guarda o estado das notificações entre conexões: começa com todas desligadas
           for (const f of FLUXOS) {
@@ -186,6 +191,30 @@
           await new Promise((r) => setTimeout(r, 1500));
         }
       }
+    }
+
+    // fator do giroscópio: leitura 2x u16 LE (gravado, 0 = nenhum; em uso); escrita u16 LE
+    async lerGsf() {
+      this.charGsf = null;
+      try {
+        const c = await (await this.gatt.getPrimaryService(SERV_GSF)).getCharacteristic(CHAR_GSF);
+        const v = await this.op(() => c.readValue());
+        this.charGsf = c;
+        return { stored: u16(v, 0) || null, active: u16(v, 2) };
+      } catch { return null; }                 /* firmware sem o serviço */
+    }
+
+    async gravarGsf(valor) {
+      valor = Math.round(Number(valor));
+      if (!(valor >= GSF_MIN && valor <= GSF_MAX)) throw new Error(`fator fora da faixa ${GSF_MIN}..${GSF_MAX}`);
+      if (!this.gatt || !this.gatt.connected || !this.charGsf) throw new Error("pulseira sem conexão ou sem o firmware _gsf");
+      const c = this.charGsf;
+      try {
+        await this.op(() => c.writeValueWithResponse(new Uint8Array([valor & 0xff, valor >> 8])));
+      } catch (e) { throw new Error(`a pulseira recusou: ${e.message}`); }
+      this.gsf = await this.lerGsf();
+      this.emitir([this.status()]);
+      return this.gsf;
     }
 
     async lerInfo() {
@@ -326,5 +355,5 @@
     }
   }
 
-  raiz.BsnBle = { BleBackend, zip, crc32 };
+  raiz.BsnBle = { BleBackend, zip, crc32, FLUXOS, CONFIG, DISPONIVEIS, PADRAO };
 })(typeof window !== "undefined" ? window : globalThis);
