@@ -12,6 +12,10 @@ Painel no navegador para a pulseira BSN Bioxthica: orientação 3D, gráficos do
 3. **Gravar CSV** baixa um `.zip` com um CSV por fluxo, ao parar a gravação.
 4. A calibração ("Nivelar aqui") fica guardada no navegador, separada por pulseira.
 
+## Várias pulseiras
+
+Para usar várias pulseiras ao mesmo tempo, abra https://diegocolombodias.github.io/bsn-painel/multi.html (ou o link **Várias BSNs** no topo do painel). Cada aba é o painel completo de uma pulseira; **+ Adicionar BSN** abre outra aba, e em cada uma você conecta por **Conectar…**. A aba **Todas** mostra um resumo de cada pulseira lado a lado (estado, bateria, ângulos, gráfico dos últimos 30 s), e **Gravar todas** inicia e para a gravação em todas de uma vez (cada uma baixa o próprio `.zip`, com o nome da pulseira).
+
 ## Pulseira virtual (demonstração)
 
 Para conhecer a interface sem uma pulseira, clique em **Conectar…** e escolha **BSN-DEMO · pulseira virtual**, ou abra direto https://diegocolombodias.github.io/bsn-painel/?demo. Os dados são **simulados no navegador**: nenhuma pulseira real está conectada e nada ali é medida. Funciona em qualquer navegador, sem Bluetooth. Uma faixa no topo avisa que é demonstração e permite simular a pulseira parada na mesa, em movimento livre ou dando 3 voltas sobre a mesa (para experimentar o teste de giro).
@@ -25,6 +29,7 @@ Para conhecer a interface sem uma pulseira, clique em **Conectar…** e escolha 
 ## Arquivos
 
 - `index.html`: o painel.
+- `multi.html`: várias pulseiras, uma aba para cada e uma aba com todas.
 - `bsn_ble.js`: conexão Web Bluetooth e decodificação dos fluxos da pulseira.
 - `bsn_demo.js`: pulseira virtual de demonstração (dados simulados).
 - `bsn_filtros.js`: filtros, idênticos à referência em Python do projeto (diferença ≤ 7×10⁻⁷°).

@@ -51,6 +51,8 @@ header {
 header h1 { font-size: 16px; margin: 0 4px 0 0; font-weight: 600; white-space: nowrap; }
 header { gap: 8px 12px; }
 .spacer { flex: 1; }
+header a { color: var(--accent); text-decoration: none; font-weight: 500; }
+header a:hover { text-decoration: underline; }
 .pill { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
 .pill .ico { width: 16px; text-align: center; font-weight: 700; }
 .muted { color: var(--text-secondary); }
@@ -130,6 +132,7 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
   <button id="btnPause" title="Congela os gráficos para inspecionar com o cursor">Pausar</button>
   <button id="btnRec" title="Grava os fluxos ativos em CSV">● Gravar CSV</button>
   <button id="btnTheme" title="Tema">Tema: auto</button>
+  <a id="lnkMulti" href="multi.html" title="Uma aba por pulseira e uma aba com todas">Várias BSNs</a>
 </header>
 
 <div id="escolha" hidden style="margin:10px 20px 0;padding:12px 14px;border:1px solid var(--border);border-radius:8px;background:var(--surface-1);color:var(--text-primary)">
@@ -601,6 +604,7 @@ function draw3D() {
 // ------------------------------------------------------------------ compass dial
 function drawDial(hdg) {
   const c = $("dial"), ctx = c.getContext("2d"), dpr = window.devicePixelRatio || 1, S = c.clientWidth;
+  if (S < 40) return;                          // escondido (aba de outra pulseira em multi.html)
   if (c.width !== Math.round(S * dpr)) { c.width = c.height = Math.round(S * dpr); }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, S, S);
   const r = S / 2 - 14, cx = S / 2, cy = S / 2;
@@ -881,6 +885,7 @@ function renderCal() {
 }
 function drawLevel() {
   const c = $("level"), ctx = c.getContext("2d"), dpr = window.devicePixelRatio || 1, S = c.clientWidth;
+  if (S < 20) return;
   if (c.width !== Math.round(S * dpr)) { c.width = c.height = Math.round(S * dpr); }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, S, S);
   const r = S / 2 - 8, cx = S / 2, cy = S / 2, FULL = 10; // borda = 10°
@@ -1144,7 +1149,7 @@ async function iniciar() {
   if (modo !== "ble") {
     try { const r = await fetch("/api/state", { cache: "no-store" }); servidor = r.ok && (r.headers.get("Content-Type") || "").includes("json"); } catch { servidor = false; }
   }
-  if (servidor) { connectEvents(); return; }
+  if (servidor) { $("lnkMulti").hidden = true; connectEvents(); return; }   // multi.html é só do modo navegador
   bleReal = new BsnBle.BleBackend();
   bleDemo = window.BsnDemo ? new BsnDemo.DemoBackend() : null;
   backend = bleReal;
@@ -1167,6 +1172,7 @@ let bleReal = null, bleDemo = null;
 // Modo navegador: "Conectar…" abre a lista (pulseira real ou virtual). O clique na pulseira real
 // chama o Bluetooth direto (o navegador exige um clique "fresco" para abrir a lista dele).
 function escolher(b) {
+  if (!b) return;                              // ainda iniciando
   $("escolha").hidden = true;
   backend = b;
   receber([b.status()]);
@@ -1192,7 +1198,25 @@ function connectEvents() {
 }
 iniciar();
 
+// ------------------------------------------------------------------ dentro de multi.html (uma aba por pulseira)
+// ?embed: a página roda dentro de uma aba de multi.html, que lê o estado por window.bsnPainel.
+const EMBUTIDO = new URLSearchParams(location.search).has("embed");
+if (EMBUTIDO) $("lnkMulti").hidden = true;
+else {
+  const q = new URLSearchParams(location.search); q.delete("demo");
+  $("lnkMulti").href = "multi.html" + (q.toString() ? "?" + q : "");
+}
+window.bsnPainel = {
+  status: () => status,
+  ultimo: (k) => last[k] || null,
+  calRestante: () => calInicio == null ? null : Math.max(0, CAL_S - Math.floor((Date.now() - calInicio) / 1000)),
+  gravar: (on) => post("/api/record", { on: !!on }),
+  desconectar: () => post("/api/disconnect", {}),
+};
+
 function frame() {
+  // aba escondida em multi.html: não desenha (os dados seguem chegando, filtrados e gravados)
+  if (window.frameElement && window.frameElement.hidden) { requestAnimationFrame(frame); return; }
   const now = paused ? pauseNow : latestT;
   for (const c of Object.values(charts)) c.draw(now);
   draw3D(); drawDial(last.heading?.v.heading_deg); drawLevel();

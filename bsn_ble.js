@@ -363,7 +363,8 @@
       const blob = zip(Object.entries(r.arquivos).map(([k, a]) => ({ nome: `${r.inicio}_${k}.csv`, texto: a.linhas.join("\n") + "\n" })));
       const link = document.createElement("a");
       link.href = URL.createObjectURL(blob);
-      link.download = `bsn_${r.inicio}.zip`;
+      const nome = ((this.dispositivo && this.dispositivo.name) || "").replace(/[^\w-]+/g, "_").replace(/^_+|_+$/g, "");
+      link.download = `bsn_${nome ? nome + "_" : ""}${r.inicio}.zip`;   // nome da pulseira: várias gravações ao mesmo tempo
       document.body.appendChild(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(link.href), 10000);
     }
