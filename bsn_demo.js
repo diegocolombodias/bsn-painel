@@ -66,7 +66,11 @@
     // ------------------------------------------------------------ "conexão"
     async conectar() {
       if (this.estado === "conectado") return;
-      this.dispositivo = { id: "DEMO-VIRTUAL", name: NOME };
+      // id por aba de multi.html (nome do quadro: aba1, aba2…) ou "PAINEL" na página de uma pulseira:
+      // cada pulseira virtual tem o próprio apelido e a própria calibração, que sobrevivem a recarregar
+      const id = "DEMO-" + ((window.name || "").replace(/^bsn-/, "") || "PAINEL").toUpperCase();
+      this.dispositivo = { id, name: this.nomeGravado || NOME };
+      this.nomePendente = null;
       this.mudar("conectando");
       await new Promise((r) => setTimeout(r, 900));
       this.info = this.infoFalsa();
@@ -91,6 +95,13 @@
       this.streams = queridos.filter((k) => DISPONIVEIS.includes(k));
       for (const k of Object.keys(this.taxas)) if (!this.streams.includes(k)) delete this.taxas[k];
       this.emitir([this.status()]);
+    }
+    async gravarNomePulseira(nome) {           // a virtual "grava" o nome e o anuncia na próxima conexão
+      nome = this.validarNomePulseira(nome);
+      if (this.estado !== "conectado") throw new Error("pulseira sem conexão");
+      this.nomeGravado = this.nomePendente = nome;
+      this.renomear(nome);
+      return nome;
     }
     async lerGsf() { return { stored: this.gsfGravado, active: this.gsfEmUso }; }
     async gravarGsf(valor) {

@@ -143,6 +143,7 @@ function novaAba(opcoes = {}) {
   const d = { id: `d${++seq}`, n: seq, hist: [] };
   d.iframe = document.createElement("iframe");
   d.iframe.title = `Pulseira ${d.n}`;
+  d.iframe.name = `bsn-aba${d.n}`;            // fixo por posição: identifica a pulseira virtual da aba
   d.iframe.src = SRC + (opcoes.demo ? "&demo" : "");
   d.iframe.hidden = true;
   $("main").append(d.iframe);
@@ -216,7 +217,10 @@ function cartao(d) {
   if (d.cartao) return d.cartao;
   const c = document.createElement("div"); c.className = "cartao";
   c.innerHTML = `
-    <div class="topo"><span class="ponto"></span><h2></h2><span class="demo"></span><span class="spacer"></span>
+    <div class="topo"><span class="ponto"></span><h2></h2>
+      <input class="nome" type="text" maxlength="30" hidden aria-label="Nome da pulseira" style="width:170px">
+      <span class="demo"></span><span class="spacer"></span>
+      <button class="renomear" title="Dá um nome a esta pulseira (fica guardado neste navegador; vazio volta ao nome de fábrica)">✎</button>
       <button class="abrir">Abrir aba</button></div>
     <div class="muted st"></div>
     <div class="angs"><div><b>Roll</b><span class="r">—</span></div><div><b>Pitch</b><span class="p">—</span></div>
@@ -227,6 +231,17 @@ function cartao(d) {
       <span class="muted">últimos ${JANELA_S} s</span><span class="spacer"></span><span class="hz muted"></span><span class="bat muted"></span></div>
     <div class="aviso cal"></div>`;
   c.querySelector(".abrir").onclick = () => mostrar(d.id);
+  const ed = c.querySelector(".nome"), h2 = c.querySelector("h2");
+  c.querySelector(".renomear").onclick = () => {
+    const s = estado(d);
+    ed.value = s?.nome || ""; ed.placeholder = s?.nomeOriginal || "";
+    ed.hidden = false; h2.hidden = true; ed.focus(); ed.select();
+  };
+  ed.onkeydown = (ev) => { if (ev.key === "Enter") ed.blur(); else if (ev.key === "Escape") { ed.dataset.cancelar = "1"; ed.blur(); } };
+  ed.onblur = () => {
+    if (!ed.dataset.cancelar) painel(d)?.renomear(ed.value);
+    delete ed.dataset.cancelar; ed.hidden = true; h2.hidden = false;
+  };
   $("grade").append(c);
   return (d.cartao = c);
 }
@@ -267,6 +282,8 @@ function atualizar() {
     const c = cartao(d), [ico, cr] = ESTADO[s.state] || ESTADO.desconectado;
     c.querySelector(".ponto").textContent = ico; c.querySelector(".ponto").style.color = `var(${cr})`;
     c.querySelector("h2").textContent = nome(d);
+    c.querySelector("h2").title = s.nomeOriginal && s.nomeOriginal !== s.nome ? `nome de fábrica: ${s.nomeOriginal}` : "";
+    c.querySelector(".renomear").hidden = !s.nome;
     c.querySelector(".demo").textContent = s.demo ? "DEMO" : "";
     c.classList.toggle("simulada", !!s.demo);
     c.title = s.demo ? "Pulseira virtual de demonstração: dados simulados" : "";

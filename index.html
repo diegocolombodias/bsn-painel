@@ -53,6 +53,7 @@ header { gap: 8px 12px; }
 .spacer { flex: 1; }
 header a { color: var(--accent); text-decoration: none; font-weight: 500; }
 header a:hover { text-decoration: underline; }
+#nomeBox[hidden] { display: none !important; }
 .pill { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
 .pill .ico { width: 16px; text-align: center; font-weight: 700; }
 .muted { color: var(--text-secondary); }
@@ -125,6 +126,14 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
   <span class="pill" id="status"><span class="ico">○</span><span class="lbl">desconectado</span></span>
   <input type="text" id="mac" placeholder="MAC (vazio = procurar)" aria-label="Endereço MAC">
   <span class="muted" id="devName" hidden></span>
+  <span id="nomeBox" hidden style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap">
+    <input type="text" id="nomeEdit" maxlength="30" aria-label="Nome da pulseira" style="width:170px">
+    <button id="nomeSalvar" title="Só neste navegador: aparece no painel e nos arquivos gravados (Enter)">Salvar</button>
+    <button id="nomeNaPulseira" title="Grava o nome na própria pulseira (até 10 caracteres, sem acento): ela passa a anunciá-lo em qualquer computador, a partir da próxima conexão">Gravar na pulseira</button>
+    <button id="nomeCancelar" title="Esc">Cancelar</button>
+  </span>
+  <span class="muted" id="nomeMsg" aria-live="polite"></span>
+  <button id="btnRenomear" hidden title="Dá um nome a esta pulseira (fica guardado neste navegador; vazio volta ao nome de fábrica)">✎ Renomear</button>
   <button id="btnConnect" class="primary">Conectar</button>
   <button id="btnDisconnect">Desconectar</button>
   <span class="muted" id="battery">Bateria —</span>
@@ -1038,7 +1047,12 @@ function onStatus(s) {
   const [ico, col] = STATE_UI[s.state] || ["?", "--text-secondary"];
   const st = $("status"); st.querySelector(".ico").textContent = ico; st.querySelector(".ico").style.color = `var(${col})`;
   st.querySelector(".lbl").textContent = s.state + (s.error ? ` — ${s.error}` : "");
-  if (backend) { $("devName").hidden = !s.nome; $("devName").textContent = s.nome ? `BSN: ${s.nome}` : ""; }
+  if (backend) {
+    const editando = !$("nomeBox").hidden;
+    $("devName").hidden = !s.nome || editando; $("devName").textContent = s.nome ? `BSN: ${s.nome}` : "";
+    $("devName").title = s.nomeOriginal && s.nomeOriginal !== s.nome ? `nome de fábrica: ${s.nomeOriginal}` : "";
+    $("btnRenomear").hidden = !s.nome || editando;
+  }
   else if (s.mac && !$("mac").value) $("mac").value = s.mac;
   if (s.state === "conectado" && s.mac && calLoadedFor !== s.mac) loadCal(s.mac);
   $("battery").textContent = s.battery == null ? "Bateria —" : `Bateria ${s.battery}%`;
@@ -1179,6 +1193,32 @@ function escolher(b) {
   post("/api/connect", {});
 }
 $("escReal").onclick = () => escolher(bleReal);
+// renomear: "Salvar" = apelido neste navegador; "Gravar na pulseira" = nome anunciado pela pulseira
+let nomeMsgTimer = null;
+function nomeMsg(txt) { $("nomeMsg").textContent = txt; clearTimeout(nomeMsgTimer); if (txt) nomeMsgTimer = setTimeout(() => { $("nomeMsg").textContent = ""; }, 12000); }
+function editarNome(on) {
+  $("nomeBox").hidden = !on;
+  if (on) { const e = $("nomeEdit"); e.value = status.nome || ""; e.placeholder = status.nomeOriginal || ""; e.focus(); e.select(); }
+  onStatus(status);
+}
+$("btnRenomear").onclick = () => { nomeMsg(""); editarNome(true); };
+$("nomeSalvar").onclick = () => { if (backend) backend.post("/api/rename", { nome: $("nomeEdit").value }); editarNome(false); };
+$("nomeCancelar").onclick = () => editarNome(false);
+$("nomeEdit").onkeydown = (ev) => {
+  if (ev.key === "Enter") $("nomeSalvar").click();
+  else if (ev.key === "Escape") editarNome(false);
+};
+$("nomeNaPulseira").onclick = async () => {
+  if (!backend) return;
+  const nome = $("nomeEdit").value;
+  $("nomeNaPulseira").disabled = true;
+  try {
+    const n = await backend.post("/api/device_name", { nome });
+    editarNome(false);
+    nomeMsg(`Nome "${n}" gravado na pulseira: ela passa a anunciá-lo a partir da próxima conexão (desconecte e conecte de novo).`);
+  } catch (e) { nomeMsg(`Não gravou na pulseira: ${e.message}`); }
+  finally { $("nomeNaPulseira").disabled = false; }
+};
 $("escDemo").onclick = () => escolher(bleDemo);
 document.querySelectorAll("#avisoDemo [data-cena]").forEach((btn) => {
   btn.onclick = () => { if (backend === bleDemo) backend.post("/api/demo", { cena: btn.dataset.cena }); };
@@ -1212,6 +1252,8 @@ window.bsnPainel = {
   calRestante: () => calInicio == null ? null : Math.max(0, CAL_S - Math.floor((Date.now() - calInicio) / 1000)),
   gravar: (on) => post("/api/record", { on: !!on }),
   ultimaGravacao: () => (backend && backend.ultimaGravacao) || null,
+  renomear: (nome) => backend && backend.post("/api/rename", { nome }),
+  gravarNomePulseira: (nome) => backend ? backend.post("/api/device_name", { nome }) : Promise.reject(new Error("sem conexão")),
   zip: (arquivos) => BsnBle.zip(arquivos),
   desconectar: () => post("/api/disconnect", {}),
 };

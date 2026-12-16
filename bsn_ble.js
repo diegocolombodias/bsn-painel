@@ -75,6 +75,9 @@
 
   // ------------------------------------------------------------ calibração guardada no navegador
   const CHAVE_CAL = "bsn_calibracao";
+  // apelido de cada pulseira, só neste navegador (a pulseira continua anunciando o nome de fábrica)
+  const CHAVE_APELIDO = "bsn_apelidos";
+  const lerApelidos = () => { try { return JSON.parse(localStorage.getItem(CHAVE_APELIDO)) || {}; } catch { return {}; } };
   const lerCal = () => { try { return JSON.parse(localStorage.getItem(CHAVE_CAL)) || {}; } catch { return {}; } };
 
   class BleBackend {
@@ -102,17 +105,50 @@
         case "/api/calibration": return this.salvarCal(corpo.mac, corpo.cal);
         case "/api/filter": return this.configurarFiltro({ ...corpo });
         case "/api/gyro_sf": return this.gravarGsf(corpo.value);
+        case "/api/rename": return Promise.resolve(this.renomear(corpo.nome));
+        case "/api/device_name": return this.gravarNomePulseira(corpo.nome);
         default: return Promise.resolve();
       }
     }
     calibracoes() { return lerCal(); }
+    nomeExibido() {
+      if (!this.dispositivo) return null;
+      return lerApelidos()[this.dispositivo.id] || this.dispositivo.name || null;
+    }
+    // Nome gravado NA PULSEIRA (característica 0302): é o que ela anuncia, inclusive na lista do Chrome.
+    // O firmware aceita até 10 bytes, guarda na flash e aplica ao reiniciar (ao desconectar).
+    validarNomePulseira(nome) {
+      nome = String(nome || "").trim();
+      if (!/^[\x20-\x7E]{1,10}$/.test(nome)) throw new Error("use de 1 a 10 caracteres, sem acento");
+      return nome;
+    }
+    async gravarNomePulseira(nome) {
+      nome = this.validarNomePulseira(nome);
+      if (!this.gatt || !this.gatt.connected) throw new Error("pulseira sem conexão");
+      const c = await (await this.gatt.getPrimaryService(SERV_CONFIG)).getCharacteristic(u("0302"));
+      try { await this.op(() => c.writeValueWithResponse(new TextEncoder().encode(nome))); }
+      catch (e) { throw new Error(`a pulseira recusou: ${e.message}`); }
+      this.info = await this.lerInfo();
+      this.nomePendente = nome;
+      this.renomear(nome);                     // mostra já o nome novo; a pulseira o anuncia na próxima conexão
+      return nome;
+    }
+    // apelido vazio volta ao nome de fábrica
+    renomear(nome) {
+      if (!this.dispositivo) return;
+      const todos = lerApelidos(), limpo = String(nome || "").replace(/\s+/g, " ").trim().slice(0, 30);
+      if (limpo && limpo !== this.dispositivo.name) todos[this.dispositivo.id] = limpo; else delete todos[this.dispositivo.id];
+      localStorage.setItem(CHAVE_APELIDO, JSON.stringify(todos));
+      this.emitir([this.status()]);
+    }
     assinar(fn) { this.ouvintes.push(fn); fn([this.status()]); }
 
     emitir(itens) { for (const fn of this.ouvintes) fn(itens); }
     status() {
       return {
         type: "status", state: this.estado, error: this.erro, mac: this.dispositivo ? this.dispositivo.id : null,
-        nome: this.dispositivo ? this.dispositivo.name : null, streams: this.streams, available: DISPONIVEIS, battery: this.bateria,
+        nome: this.nomeExibido(), nomeOriginal: this.dispositivo ? this.dispositivo.name : null,
+        nomePendente: this.nomePendente || null, streams: this.streams, available: DISPONIVEIS, battery: this.bateria,
         rates: Object.fromEntries(Object.entries(this.taxas).map(([k, v]) => [k, Math.round(v * 10) / 10])),
         recording: this.rec ? "no navegador (baixa um .zip ao parar)" : null, info: this.info,
         filter: { ...this.pipeline.state(), use_calibration: this.usarCal },
@@ -364,7 +400,7 @@
       const blob = zip(arquivos);
       const link = document.createElement("a");
       link.href = URL.createObjectURL(blob);
-      const nome = ((this.dispositivo && this.dispositivo.name) || "").replace(/[^\w-]+/g, "_").replace(/^_+|_+$/g, "");
+      const nome = (this.nomeExibido() || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\w-]+/g, "_").replace(/^_+|_+$/g, "");
       // guardada para multi.html montar o arquivo com todas as pulseiras
       this.ultimaGravacao = { inicio: r.inicio, nome: nome || "BSN", arquivos };
       link.download = `bsn_${nome ? nome + "_" : ""}${r.inicio}.zip`;   // nome da pulseira: várias gravações ao mesmo tempo

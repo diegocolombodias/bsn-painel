@@ -16,6 +16,13 @@ Painel no navegador para a pulseira BSN Bioxthica: orientação 3D, gráficos do
 
 Para usar várias pulseiras ao mesmo tempo, abra https://diegocolombodias.github.io/bsn-painel/multi.html (ou o link **Várias BSNs** no topo do painel). Cada aba é o painel completo de uma pulseira; **+ Adicionar BSN** abre outra aba, e em cada uma você conecta por **Conectar…**. A aba **Todas** mostra um resumo de cada pulseira lado a lado (estado, bateria, ângulos, gráfico dos últimos 30 s), e **Gravar todas** inicia e para a gravação em todas de uma vez. Ao parar, cada pulseira baixa o próprio `.zip` (com o nome dela) e a página baixa também `bsn_todas_<data-hora>.zip`, com uma pasta por pulseira, `todas_alinhadas.csv` (roll, pitch e yaw de todas numa base de tempo comum de 50 Hz) e um `LEIAME.txt`. O Chrome pode pedir, uma vez, permissão para o site baixar vários arquivos.
 
+## Nomes das pulseiras
+
+O botão **✎ Renomear**, no topo do painel, dá um nome a cada pulseira:
+
+- **Salvar**: só neste navegador (até 30 caracteres, com acentos). O nome aparece nas abas, nos cartões e nos arquivos gravados.
+- **Gravar na pulseira**: grava o nome na própria pulseira (até 10 caracteres, sem acento). Ela passa a anunciá-lo em qualquer computador, inclusive na lista do Chrome, a partir da próxima conexão.
+
 ## Pulseira virtual (demonstração)
 
 Para conhecer a interface sem uma pulseira, clique em **Conectar…** e escolha **BSN-DEMO · pulseira virtual**, ou abra direto https://diegocolombodias.github.io/bsn-painel/?demo. Os dados são **simulados no navegador**: nenhuma pulseira real está conectada e nada ali é medida. Funciona em qualquer navegador, sem Bluetooth. Uma faixa no topo avisa que é demonstração e permite simular a pulseira parada na mesa, em movimento livre ou dando 3 voltas sobre a mesa (para experimentar o teste de giro).
