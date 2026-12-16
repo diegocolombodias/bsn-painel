@@ -168,6 +168,7 @@
           }
           this.info = await this.lerInfo();
           this.gsf = await this.lerGsf();
+          if (!this.gsf) this.tentarGsfDepois();
           this.pipeline.reset(); this.aplicarCal();
           // o firmware guarda o estado das notificações entre conexões: começa com todas desligadas
           for (const f of FLUXOS) {
@@ -202,6 +203,19 @@
         this.charGsf = c;
         return { stored: u16(v, 0) || null, active: u16(v, 2) };
       } catch { return null; }                 /* firmware sem o serviço */
+    }
+
+    // A pulseira manda "Service Changed" a cada conexão e o Linux relê os serviços logo depois de
+    // conectar; nesse intervalo o serviço do fator pode sumir por um instante. Tenta de novo, sem
+    // atrasar a conexão.
+    tentarGsfDepois(tentativa = 1) {
+      const gatt = this.gatt;
+      setTimeout(async () => {
+        if (this.gsf || !this.gatt || this.gatt !== gatt || !gatt.connected) return;
+        this.gsf = await this.lerGsf();
+        if (this.gsf) this.emitir([this.status()]);
+        else if (tentativa < 4) this.tentarGsfDepois(tentativa + 1);
+      }, 1500 * tentativa);
     }
 
     async gravarGsf(valor) {

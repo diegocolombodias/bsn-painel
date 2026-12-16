@@ -229,7 +229,7 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
     <div class="tools">
       <button id="spinStart" class="primary">Iniciar</button>
       <button id="spinReset">Zerar</button>
-      <label>Voltas esperadas <input type="number" id="spinTurns" value="1" min="0.25" step="0.25"></label>
+      <label>Voltas esperadas <input type="number" id="spinTurns" value="3" min="0.25" step="0.25"></label>
       <label>Fonte principal <select id="spinSrc">
         <option value="heading">heading</option><option value="euler">euler.yaw</option><option value="yawf">yaw filtrado</option>
         <option value="quat">quatérnio</option><option value="gyro">giroscópio integrado</option></select></label>
@@ -687,7 +687,7 @@ function renderGsf() {
   $("gsfBox").hidden = !MANUTENCAO;
   if (!MANUTENCAO) return;
   const sf = status.gyro_sf, con = status.state === "conectado";
-  $("gsfInfo").textContent = !con ? "Pulseira desconectada." : !sf ? "Esta pulseira não tem o firmware com fator configurável (_gsf)."
+  $("gsfInfo").textContent = !con ? "Pulseira desconectada." : !sf ? "Esta pulseira não tem o firmware com fator configurável (_gsf). Se ela acabou de ser atualizada, desconecte e conecte de novo."
     : `Em uso: ${sf.active} · gravado: ${sf.stored ?? "nenhum (padrão do firmware)"}` +
       (sf.stored && sf.stored !== sf.active ? " · o gravado vale a partir da próxima conexão: desconecte e conecte de novo." : "");
   const p = gsfProposta();
