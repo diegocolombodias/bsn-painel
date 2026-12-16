@@ -359,11 +359,14 @@
     pararGravacao() {
       const r = this.rec;
       this.rec = null;
-      if (!r || !Object.keys(r.arquivos).length) return;
-      const blob = zip(Object.entries(r.arquivos).map(([k, a]) => ({ nome: `${r.inicio}_${k}.csv`, texto: a.linhas.join("\n") + "\n" })));
+      if (!r || !Object.keys(r.arquivos).length) { this.ultimaGravacao = null; return; }
+      const arquivos = Object.entries(r.arquivos).map(([k, a]) => ({ nome: `${r.inicio}_${k}.csv`, fluxo: k, texto: a.linhas.join("\n") + "\n" }));
+      const blob = zip(arquivos);
       const link = document.createElement("a");
       link.href = URL.createObjectURL(blob);
       const nome = ((this.dispositivo && this.dispositivo.name) || "").replace(/[^\w-]+/g, "_").replace(/^_+|_+$/g, "");
+      // guardada para multi.html montar o arquivo com todas as pulseiras
+      this.ultimaGravacao = { inicio: r.inicio, nome: nome || "BSN", arquivos };
       link.download = `bsn_${nome ? nome + "_" : ""}${r.inicio}.zip`;   // nome da pulseira: várias gravações ao mesmo tempo
       document.body.appendChild(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(link.href), 10000);

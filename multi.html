@@ -287,12 +287,105 @@ function atualizar() {
 }
 
 // ------------------------------------------------------------------ ações gerais
-$("btnGravar").onclick = () => {
-  gravando = !gravando;
-  for (const d of disp) if (estado(d)?.state === "conectado") painel(d).gravar(gravando);
-  $("btnGravar").classList.toggle("on", gravando);
-  $("btnGravar").textContent = gravando ? "■ Parar todas" : "● Gravar todas";
+// Gravar todas: cada aba grava e baixa o próprio .zip; ao parar, esta página baixa também
+// bsn_todas_<início>.zip, com uma pasta por pulseira (os mesmos CSVs) e todas_alinhadas.csv.
+let gravandoEm = [], inicioTodas = null;
+const carimbo = (d = new Date()) => {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 };
+$("btnGravar").onclick = async () => {
+  const btn = $("btnGravar");
+  if (!gravando) {
+    gravandoEm = disp.filter((d) => estado(d)?.state === "conectado");
+    if (!gravandoEm.length) { btn.title = "Nenhuma pulseira conectada"; return; }
+    inicioTodas = carimbo();
+    gravando = true;
+    for (const d of gravandoEm) painel(d).gravar(true);
+  } else {
+    gravando = false;
+    btn.disabled = true;
+    const gravs = [];
+    for (const d of gravandoEm) {
+      const p = painel(d);                    // a aba pode ter sido fechada durante a gravação
+      if (!p) continue;
+      try { await p.gravar(false); } catch { continue; }
+      const g = p.ultimaGravacao();
+      if (g && g.inicio >= inicioTodas) gravs.push(g);
+    }
+    if (gravs.length) baixarTodas(gravs, painel(gravandoEm.find((d) => painel(d))).zip);
+    btn.disabled = false;
+  }
+  btn.classList.toggle("on", gravando);
+  btn.textContent = gravando ? "■ Parar todas" : "● Gravar todas";
+};
+
+function lerCsv(texto) {
+  const linhas = texto.trim().split("\n"), cab = linhas[0].split(",");
+  const i = { t: cab.indexOf("t"), r: cab.indexOf("roll_deg"), p: cab.indexOf("pitch_deg"), y: cab.indexOf("yaw_deg") };
+  if (Object.values(i).some((x) => x < 0)) return [];
+  return linhas.slice(1).map((l) => { const c = l.split(","); return [+c[i.t], +c[i.r], +c[i.p], +c[i.y]]; })
+    .filter((a) => a.every(isFinite));
+}
+const volta = (a) => ((a + 180) % 360 + 360) % 360 - 180;
+// roll/pitch/yaw de cada pulseira numa base de tempo comum (50 Hz), só onde todas têm dados;
+// interpolação linear, a do yaw pelo caminho mais curto através de ±180°
+function alinhar(series, passo = 0.02) {
+  const ok = series.filter((s) => s.linhas.length > 1);
+  if (!ok.length) return null;
+  const t0 = Math.max(...ok.map((s) => s.linhas[0][0])), t1 = Math.min(...ok.map((s) => s.linhas[s.linhas.length - 1][0]));
+  const cab = ["t", ...ok.flatMap((s) => [`${s.pasta}_roll_deg`, `${s.pasta}_pitch_deg`, `${s.pasta}_yaw_deg`])];
+  const out = [cab.join(",")];
+  if (!(t1 > t0)) return { texto: out.join("\n") + "\n", t0, t1, n: 0, ok };
+  const idx = ok.map(() => 0);
+  for (let t = t0; t <= t1 + 1e-9; t += passo) {
+    const lin = [t.toFixed(4)];
+    ok.forEach((s, k) => {
+      const L = s.linhas;
+      while (idx[k] < L.length - 2 && L[idx[k] + 1][0] < t) idx[k]++;
+      const a = L[idx[k]], b = L[idx[k] + 1], f = b[0] > a[0] ? Math.min(1, Math.max(0, (t - a[0]) / (b[0] - a[0]))) : 0;
+      lin.push((a[1] + f * (b[1] - a[1])).toFixed(3), (a[2] + f * (b[2] - a[2])).toFixed(3), volta(a[3] + f * volta(b[3] - a[3])).toFixed(3));
+    });
+    out.push(lin.join(","));
+  }
+  return { texto: out.join("\n") + "\n", t0, t1, n: out.length - 1, ok };
+}
+
+function baixarTodas(gravs, zipf) {
+  const usados = {}, arquivos = [], series = [];
+  for (const g of gravs) {
+    let pasta = g.nome; usados[pasta] = (usados[pasta] || 0) + 1;
+    if (usados[pasta] > 1) pasta += `_${usados[pasta]}`;   // duas pulseiras com o mesmo nome
+    for (const a of g.arquivos) arquivos.push({ nome: `${pasta}/${a.nome}`, texto: a.texto });
+    const fonte = g.arquivos.find((a) => a.fluxo === "euler_f") || g.arquivos.find((a) => a.fluxo === "euler");
+    if (fonte) series.push({ pasta, fluxo: fonte.fluxo, linhas: lerCsv(fonte.texto) });
+  }
+  const al = alinhar(series);
+  if (al) arquivos.push({ nome: "todas_alinhadas.csv", texto: al.texto });
+  const quando = (t) => new Date(t * 1000).toLocaleString("pt-BR");
+  arquivos.push({ nome: "LEIAME.txt", texto: [
+    `Gravação de ${gravs.length} pulseira(s) pelo painel BSN (multi.html), iniciada em ${inicioTodas}.`,
+    "",
+    "Uma pasta por pulseira, com os mesmos CSVs do .zip individual dela (um por fluxo).",
+    "Coluna t: segundos desde 1/1/1970 (horário Unix), hora em que o computador recebeu a amostra;",
+    "o mesmo relógio para todas as pulseiras. O firmware não manda horário de medição, então há um",
+    "atraso de alguns milissegundos, variável, entre a medição e a chegada.",
+    "",
+    "todas_alinhadas.csv: roll, pitch e yaw (graus) de todas as pulseiras numa base de tempo comum de 50 Hz,",
+    "por interpolação linear (o yaw pelo caminho mais curto através de ±180°), só no intervalo em que todas",
+    "têm dados. Fonte de cada pulseira: " + series.map((s) => `${s.pasta} = ${s.fluxo}`).join(", ") + ".",
+    "euler_f = ângulos filtrados e calibrados no painel; euler = os enviados pela pulseira.",
+    al && al.n ? `Intervalo comum: ${quando(al.t0)} a ${quando(al.t1)} (${al.n} linhas).` : "Sem intervalo comum a todas as pulseiras: todas_alinhadas.csv ficou só com o cabeçalho.",
+    "",
+  ].join("\n") });
+  const blob = zipf(arquivos), link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = `bsn_todas_${inicioTodas}.zip`;
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  ultimoPacote = { nome: link.download, arquivos: arquivos.map((a) => a.nome), linhasAlinhadas: al ? al.n : 0 };
+}
+let ultimoPacote = null;
 const TEMAS = ["auto", "light", "dark"]; let temaI = 0;
 function aplicarTema() {
   const t = TEMAS[temaI];

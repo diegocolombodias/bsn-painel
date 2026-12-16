@@ -1211,6 +1211,8 @@ window.bsnPainel = {
   ultimo: (k) => last[k] || null,
   calRestante: () => calInicio == null ? null : Math.max(0, CAL_S - Math.floor((Date.now() - calInicio) / 1000)),
   gravar: (on) => post("/api/record", { on: !!on }),
+  ultimaGravacao: () => (backend && backend.ultimaGravacao) || null,
+  zip: (arquivos) => BsnBle.zip(arquivos),
   desconectar: () => post("/api/disconnect", {}),
 };
 
