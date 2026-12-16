@@ -1,0 +1,1039 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BSN Bioxthica — painel de sensores</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface-1: #ffffff;
+  --text-primary: #191919; --text-secondary: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894;
+  --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d;
+  --board: #5b9bbd; --board-edge: #2f6f8f;
+  --btn: #f1f1f1; --btn-hover: #e7e7e7; --accent: #257de0;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface-1: #191919;
+    --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888;
+    --board: #3a86ab; --board-edge: #25607e;
+    --btn: #262626; --btn-hover: #303030; --accent: #338ced;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface-1: #191919;
+  --text-primary: #efefef; --text-secondary: #9c9c9c;
+  --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888;
+  --board: #3a86ab; --board-edge: #25607e;
+  --btn: #262626; --btn-hover: #303030; --accent: #338ced;
+}
+:root[data-theme="dark"] { color-scheme: dark; }
+:root[data-theme="light"] { color-scheme: light; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body.viz-root {
+  background: var(--page); color: var(--text-primary);
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+header {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px;
+  padding: 12px 20px; background: var(--surface-1); border-bottom: 1px solid var(--border);
+  position: sticky; top: 0; z-index: 5;
+}
+header h1 { font-size: 16px; margin: 0 4px 0 0; font-weight: 600; white-space: nowrap; }
+header { gap: 8px 12px; }
+.spacer { flex: 1; }
+.pill { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
+.pill .ico { width: 16px; text-align: center; font-weight: 700; }
+.muted { color: var(--text-secondary); }
+button, select, input {
+  font: inherit; color: var(--text-primary); background: var(--btn);
+  border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px;
+}
+button { cursor: pointer; }
+button:hover { background: var(--btn-hover); }
+button.primary { background: var(--accent); color: #fff; border-color: transparent; }
+button.on { outline: 2px solid var(--accent); outline-offset: -2px; }
+button:disabled { opacity: .5; cursor: default; }
+input[type=text] { width: 170px; font-variant-numeric: tabular-nums; }
+input[type=number] { width: 72px; }
+.filters {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
+  padding: 10px 20px;
+}
+.filters label.chk {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 999px; cursor: pointer;
+}
+.filters .hz { color: var(--text-secondary); font-variant-numeric: tabular-nums; min-width: 52px; }
+main {
+  display: grid; gap: 14px; padding: 4px 20px 24px;
+  grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+}
+.card {
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px;
+  padding: 14px 16px; min-width: 0; position: relative;
+}
+.card h2 { font-size: 14px; margin: 0 0 2px; font-weight: 600; }
+.card .sub { color: var(--text-secondary); font-size: 12px; margin-bottom: 8px; }
+.card .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; font-size: 13px; }
+.legend { display: flex; gap: 14px; font-size: 12px; color: var(--text-secondary); margin: 2px 0 4px; }
+.legend span::before {
+  content: ""; display: inline-block; width: 14px; height: 2px; margin-right: 6px;
+  vertical-align: middle; background: var(--c);
+}
+canvas.chart { width: 100%; height: 200px; display: block; touch-action: none; }
+canvas.view3d { width: 100%; height: 300px; display: block; }
+canvas.dial { width: 150px; height: 150px; display: block; }
+.tip {
+  position: absolute; pointer-events: none; background: var(--surface-1);
+  border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 12px;
+  box-shadow: 0 2px 8px rgba(0,0,0,.15); display: none; z-index: 3; white-space: nowrap;
+}
+.tip .row { display: flex; align-items: center; gap: 6px; }
+.tip .row i { width: 12px; height: 2px; background: var(--c); display: inline-block; }
+.tip b { font-variant-numeric: tabular-nums; }
+.readout { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px; }
+.readout div { font-size: 12px; color: var(--text-secondary); }
+.readout b { display: block; font-size: 20px; color: var(--text-primary); font-weight: 600; }
+.spin { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 14px; align-items: start; }
+.spin table td, .spin table th { padding: 3px 4px; }
+.hero { font-size: 44px; font-weight: 600; line-height: 1.1; }
+.hero small { font-size: 16px; color: var(--text-secondary); font-weight: 400; }
+table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--grid); }
+th { color: var(--text-secondary); font-weight: 500; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.scroll { max-height: 320px; overflow: auto; }
+.note { font-size: 12px; color: var(--text-secondary); margin-top: 8px; }
+.wide { grid-column: 1 / -1; }
+</style>
+</head>
+<body class="viz-root">
+<header>
+  <h1>BSN Bioxthica · painel de sensores</h1>
+  <span class="pill" id="status"><span class="ico">○</span><span class="lbl">desconectado</span></span>
+  <input type="text" id="mac" placeholder="MAC (vazio = procurar)" aria-label="Endereço MAC">
+  <span class="muted" id="devName" hidden></span>
+  <button id="btnConnect" class="primary">Conectar</button>
+  <button id="btnDisconnect">Desconectar</button>
+  <span class="muted" id="battery">Bateria —</span>
+  <span class="spacer"></span>
+  <button id="btnPause" title="Congela os gráficos para inspecionar com o cursor">Pausar</button>
+  <button id="btnRec" title="Grava os fluxos ativos em CSV">● Gravar CSV</button>
+  <button id="btnTheme" title="Tema">Tema: auto</button>
+</header>
+
+<div class="note" id="aviso" hidden style="margin:10px 20px 0;padding:10px 14px;border:1px solid var(--border);border-radius:8px;background:var(--surface-1);color:var(--text-primary)"></div>
+
+<div class="filters" id="filters">
+  <span class="muted">Fluxos:</span>
+  <span id="streamChecks"></span>
+  <span class="spacer"></span>
+  <label class="muted">Sinal
+    <select id="sig"><option value="f" selected>filtrado</option><option value="raw">bruto</option></select>
+  </label>
+  <label class="muted">Janela
+    <select id="window"><option value="10">10 s</option><option value="30" selected>30 s</option><option value="60">60 s</option></select>
+  </label>
+</div>
+
+<main>
+  <section class="card">
+    <h2>Orientação 3D</h2>
+    <div class="sub">Setas = eixos do sensor (X, Y, Z); grade = plano da mesa. Use "de frente" ou "de lado" para conferir o nível.</div>
+    <div class="tools">
+      <label>Fonte <select id="oriSrc"><option value="rotmat">matriz (52 Hz)</option><option value="quat">quatérnio (10 Hz)</option></select></label>
+      <label><input type="checkbox" id="oriT"> transpor</label>
+      <label>Vista <select id="view3"><option value="persp">perspectiva</option><option value="front">de frente</option>
+        <option value="side">de lado</option><option value="top">de cima</option></select></label>
+      <button id="btnTare" title="Alinha a vista ao yaw atual">Zerar yaw</button>
+    </div>
+    <div class="legend"><span style="--c:var(--series-1)">X</span><span style="--c:var(--series-2)">Y</span><span style="--c:var(--series-3)">Z</span></div>
+    <canvas class="view3d" id="view3d"></canvas>
+    <div class="readout">
+      <div>Roll<b id="roRoll">—</b></div><div>Pitch<b id="roPitch">—</b></div><div>Yaw<b id="roYaw">—</b></div>
+    </div>
+    <div class="note" id="roNote"></div>
+  </section>
+
+  <section class="card">
+    <h2>Calibração de nivelamento</h2>
+    <div class="sub">Corrige, neste computador, o desalinhamento entre o sensor e a placa (montagem do MPU-9250, offset do acelerômetro)
+      e o bias do giroscópio. Não altera o firmware nem o que o BSN envia para outros apps.</div>
+    <div class="tools">
+      <span class="pill" id="stillPill"><span class="ico">○</span><span class="lbl">sem dados</span></span>
+      <span class="spacer"></span>
+      <label><input type="checkbox" id="calApply" checked> aplicar calibração</label>
+    </div>
+    <div class="spin">
+      <div>
+        <canvas class="dial" id="level"></canvas>
+        <div class="muted" style="text-align:center">Inclinação <b id="levelVal" style="color:var(--text-primary)">—</b></div>
+      </div>
+      <div>
+        <table aria-label="Calibração">
+          <tbody>
+            <tr><td>Inclinação medida (sensor, média 1,5 s)</td><td class="num" id="cTiltRaw">—</td></tr>
+            <tr><td>Inclinação após calibração</td><td class="num" id="cTiltCal">—</td></tr>
+            <tr><td>Bias do giroscópio (°/s)</td><td class="num" id="cGyro">—</td></tr>
+            <tr><td>Inclinação da mesa</td><td class="num" id="cTable">—</td></tr>
+            <tr><td>Calibração salva</td><td class="num" id="cWhen">nenhuma</td></tr>
+          </tbody>
+        </table>
+        <div class="tools" style="margin-top:10px">
+          <button id="cal1" class="primary" title="BSN parado sobre a superfície de referência">Nivelar aqui (1 posição)</button>
+          <button id="cal2" title="Separa o erro do sensor da inclinação da mesa">2 posições (180°)</button>
+          <button id="calCancel" hidden>Cancelar</button>
+          <button id="calClear">Remover</button>
+        </div>
+        <div class="note" id="calMsg">Deixe o BSN parado sobre a mesa e clique em "Nivelar aqui".</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Teste de giro (360°)</h2>
+    <div class="sub">Apoie o BSN na mesa, clique em Iniciar e gire N voltas completas. Uma razão perto de 0,89 em todas as fontes indica a escala do giroscópio/DMP.</div>
+    <div class="tools">
+      <button id="spinStart" class="primary">Iniciar</button>
+      <button id="spinReset">Zerar</button>
+      <label>Voltas esperadas <input type="number" id="spinTurns" value="1" min="0.25" step="0.25"></label>
+      <label>Fonte principal <select id="spinSrc">
+        <option value="heading">heading</option><option value="euler">euler.yaw</option><option value="yawf">yaw filtrado</option>
+        <option value="quat">quatérnio</option><option value="gyro">giroscópio integrado</option></select></label>
+    </div>
+    <div class="spin">
+      <div>
+        <canvas class="dial" id="dial"></canvas>
+        <div class="muted" style="text-align:center">Heading <b id="dialVal" style="color:var(--text-primary)">—</b></div>
+      </div>
+      <div>
+        <div class="hero" id="spinHero">0,0°<small></small></div>
+        <div class="muted" id="spinSub">parado</div>
+        <table style="margin-top:10px" aria-label="Giro acumulado por fonte">
+          <thead><tr><th>Fonte</th><th class="num">Acumulado</th><th class="num">Voltas</th><th class="num">Razão</th></tr></thead>
+          <tbody id="spinTable"></tbody>
+        </table>
+        <div class="note">Giroscópio integrado: eixo <select id="gyroAxis"><option>gz</option><option>gx</option><option>gy</option></select>
+          com a escala do card Giroscópio. Os horários são do PC, então esta fonte é só indicativa.</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Filtros (Kalman)</h2>
+    <div class="sub">Rodam neste computador sobre os dados do BLE: Kalman adaptativo (suave parado, ágil em movimento),
+      compensação de deriva do yaw, bias do giroscópio e passa-baixa.</div>
+    <div class="tools">
+      <span class="pill" id="fState"><span class="ico">○</span><span class="lbl">—</span></span>
+      <span class="spacer"></span>
+      <button id="fReset" title="Zera estados, deriva e bias aprendidos">Reiniciar filtros</button>
+    </div>
+    <div class="muted" style="font-size:12px">Yaw (°): bruto × filtrado — em repouso o filtrado não deve derivar</div>
+    <div class="legend" id="lgYaw"></div>
+    <canvas class="chart" id="chYaw" style="height:150px"></canvas>
+    <table style="margin-top:8px" aria-label="Estado dos filtros"><tbody>
+      <tr><td>Deriva do yaw estimada</td><td class="num" id="fDrift">—</td></tr>
+      <tr><td>Deriva removida (acumulada)</td><td class="num" id="fOffset">—</td></tr>
+      <tr><td>Bias do giroscópio (°/s)</td><td class="num" id="fBias">—</td></tr>
+      <tr><td>Ruído últimos 5 s · roll / pitch (desvio padrão)</td><td class="num" id="fNoise">—</td></tr>
+    </tbody></table>
+    <details style="margin-top:8px"><summary class="muted">Parâmetros</summary>
+      <div class="tools">
+        <label>q movimento <input type="number" id="f_kalman_q" step="1000" min="1"></label>
+        <label>q parado <input type="number" id="f_kalman_q_still" step="0.5" min="0.01"></label>
+        <label>r <input type="number" id="f_kalman_r" step="0.1" min="0.01"></label>
+        <label>passa-baixa (Hz) <input type="number" id="f_lowpass_hz" step="0.5" min="0"></label>
+        <label>escala do yaw <input type="number" id="f_yaw_scale" step="0.001" min="0.5" max="2"></label>
+      </div>
+      <div class="tools">
+        <label><input type="checkbox" id="f_drift_comp"> compensar deriva</label>
+        <label><input type="checkbox" id="f_gyro_bias_online"> bias online</label>
+        <label><input type="checkbox" id="f_zero_rate"> velocidade zero parado</label>
+        <button id="fScaleFromSpin" title="escala = esperado / medido (heading) do último teste de giro">Usar razão do teste de giro</button>
+      </div>
+      <div class="note">q maior = acompanha movimentos rápidos com menos atraso e mais ruído; r = ruído do DMP (~0,8 °²).
+        Escala do yaw corrige o erro sistemático (ex.: 360/320 = 1,125).</div>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>Inclinação: roll e pitch (°)</h2>
+    <div class="sub" id="eulerSub">Fluxo euler (int32 Q16)</div>
+    <div class="legend" id="lgEuler"></div>
+    <canvas class="chart" id="chEuler"></canvas>
+  </section>
+
+  <section class="card">
+    <h2>Acelerômetro (g)</h2>
+    <div class="tools muted">Fluxo raw · escala <input type="number" id="accLsb" value="1024" step="1"> LSB/g (6Q10) <span id="accNorm"></span></div>
+    <div class="legend" id="lgAcc"></div>
+    <canvas class="chart" id="chAcc"></canvas>
+  </section>
+
+  <section class="card">
+    <h2>Giroscópio (°/s)</h2>
+    <div class="tools muted">Fluxo raw · escala <input type="number" id="gyroLsb" value="32" step="0.1"> LSB/(°/s) (32 = 11Q5 do firmware)</div>
+    <div class="legend" id="lgGyro"></div>
+    <canvas class="chart" id="chGyro"></canvas>
+  </section>
+
+  <section class="card">
+    <h2>Gravidade (m/s²)</h2>
+    <div class="tools muted">Fluxo gravity (float32) <span id="gravNorm"></span></div>
+    <div class="legend" id="lgGrav"></div>
+    <canvas class="chart" id="chGrav"></canvas>
+  </section>
+
+  <section class="card">
+    <h2>Valores atuais</h2>
+    <div class="sub">Último pacote decodificado de cada fluxo (tabela equivalente aos gráficos)</div>
+    <div class="scroll"><table aria-label="Valores atuais">
+      <thead><tr><th>Fluxo</th><th>Campo</th><th class="num">Valor</th></tr></thead>
+      <tbody id="valTable"></tbody></table></div>
+  </section>
+
+  <section class="card">
+    <h2>Dispositivo</h2>
+    <div class="sub">Configuração lida ao conectar (somente leitura neste painel)</div>
+    <div class="scroll"><table aria-label="Configuração">
+      <thead><tr><th>Característica</th><th>Valor</th></tr></thead>
+      <tbody id="infoTable"></tbody></table></div>
+  </section>
+</main>
+
+<script src="bsn_filtros.js"></script>
+<script src="bsn_ble.js"></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+// Modo de conexão: "ble" = direto da página (Web Bluetooth, Chrome/Edge); "servidor" = tools/bsn_viewer.py.
+let backend = null;
+const css = (name) => getComputedStyle(document.body).getPropertyValue(name).trim();
+const fmt = (v, d = 2) => (v == null || Number.isNaN(v)) ? "—" : (Math.abs(v) < 0.5 * 10 ** -d ? 0 : v).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
+const wrap180 = (d) => ((d + 180) % 360 + 360) % 360 - 180;
+const STREAM_LABEL = { quat: "quatérnio", raw: "raw (IMU)", euler: "euler", rotmat: "matriz", heading: "heading", gravity: "gravidade",
+  euler_f: "euler filtrado", raw_f: "raw filtrado", gravity_f: "gravidade filtrada" };
+const sigF = () => $("sig").value === "f";
+
+// ------------------------------------------------------------------ state
+let paused = false, pauseNow = 0, latestT = 0;
+let windowS = 30;
+const last = {};            // último valor decodificado por fluxo
+let status = { state: "desconectado", streams: [], available: [] };
+
+// ------------------------------------------------------------------ live chart
+class LiveChart {
+  constructor(canvas, legendEl, series, unit, digits = 2) {
+    this.c = canvas; this.ctx = canvas.getContext("2d");
+    this.series = series; this.unit = unit; this.digits = digits;
+    this.data = [];          // {t, v:[...]}
+    this.hoverX = null;
+    this.tip = document.createElement("div"); this.tip.className = "tip";
+    canvas.parentElement.appendChild(this.tip);
+    legendEl.replaceChildren(...series.map((s) => {
+      const e = document.createElement("span"); e.style.setProperty("--c", `var(${s.color})`);
+      e.textContent = s.label; return e;
+    }));
+    canvas.addEventListener("pointermove", (e) => { this.hoverX = e.offsetX; });
+    canvas.addEventListener("pointerleave", () => { this.hoverX = null; this.tip.style.display = "none"; });
+  }
+  push(t, v) {
+    this.data.push({ t, v });
+    const cut = t - 65;
+    if (this.data.length > 50 && this.data[0].t < cut) {
+      let i = 0; while (i < this.data.length && this.data[i].t < cut) i++;
+      this.data.splice(0, i);
+    }
+  }
+  clear() { this.data = []; }
+  draw(now) {
+    const c = this.c, ctx = this.ctx, dpr = window.devicePixelRatio || 1;
+    const W = c.clientWidth, H = c.clientHeight;
+    if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) {
+      c.width = Math.round(W * dpr); c.height = Math.round(H * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const L = 48, R = 64, T = 8, B = 24, pw = W - L - R, ph = H - T - B;
+    const t0 = now - windowS;
+    const pts = this.data.filter((d) => d.t >= t0 - 0.5 && d.t <= now + 0.5);
+    // escala y
+    let lo = Infinity, hi = -Infinity;
+    for (const d of pts) for (const v of d.v) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    if (!Number.isFinite(lo)) { lo = -1; hi = 1; }
+    if (hi - lo < 1e-6) { lo -= 1; hi += 1; }
+    const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+    const step = niceStep((hi - lo) / 4);
+    lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+    const X = (t) => L + (t - t0) / windowS * pw;
+    const Y = (v) => T + (hi - v) / (hi - lo) * ph;
+    ctx.font = "11px system-ui, sans-serif"; ctx.textBaseline = "middle";
+    // grade
+    ctx.lineWidth = 1;
+    for (let v = lo; v <= hi + step / 2; v += step) {
+      const y = Math.round(Y(v)) + 0.5;
+      ctx.strokeStyle = Math.abs(v) < step / 1e6 ? css("--axis") : css("--grid");
+      ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(L + pw, y); ctx.stroke();
+      ctx.fillStyle = css("--text-secondary"); ctx.textAlign = "right";
+      ctx.fillText(fmtTick(v, step), L - 6, y);
+    }
+    ctx.textAlign = "center"; ctx.textBaseline = "top";
+    const xs = windowS <= 10 ? 2 : windowS <= 30 ? 5 : 10;
+    for (let s = 0; s <= windowS; s += xs) {
+      ctx.fillStyle = css("--text-secondary");
+      ctx.textAlign = s === 0 ? "right" : s + xs > windowS ? "left" : "center";
+      ctx.fillText(s === 0 ? "agora" : `−${s} s`, X(now - s), T + ph + 6);
+    }
+    // linhas
+    ctx.save(); ctx.beginPath(); ctx.rect(L, T, pw, ph); ctx.clip();
+    ctx.lineWidth = 2; ctx.lineJoin = "round";
+    this.series.forEach((s, i) => {
+      ctx.strokeStyle = css(s.color); ctx.beginPath();
+      pts.forEach((d, j) => { const x = X(d.t), y = Y(d.v[i]); j ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+      ctx.stroke();
+    });
+    ctx.restore();
+    // rótulos diretos na ponta direita (texto em tinta de texto, traço com a cor)
+    if (pts.length) {
+      const lastP = pts[pts.length - 1];
+      const labels = this.series.map((s, i) => ({ s, y: Y(lastP.v[i]), v: lastP.v[i] })).sort((a, b) => a.y - b.y);
+      for (let i = 1; i < labels.length; i++) if (labels[i].y - labels[i - 1].y < 13) labels[i].y = labels[i - 1].y + 13;
+      ctx.textAlign = "left"; ctx.textBaseline = "middle";
+      for (const l of labels) {
+        const y = Math.min(Math.max(l.y, T + 6), T + ph - 2);
+        ctx.strokeStyle = css(l.s.color); ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(L + pw + 4, y); ctx.lineTo(L + pw + 12, y); ctx.stroke();
+        ctx.fillStyle = css("--text-primary"); ctx.fillText(l.s.label, L + pw + 15, y);
+      }
+    }
+    // cruz de leitura + tooltip
+    if (this.hoverX != null && pts.length && this.hoverX >= L && this.hoverX <= L + pw) {
+      const tt = t0 + (this.hoverX - L) / pw * windowS;
+      let best = pts[0];
+      for (const d of pts) if (Math.abs(d.t - tt) < Math.abs(best.t - tt)) best = d;
+      const x = Math.round(X(best.t)) + 0.5;
+      ctx.strokeStyle = css("--axis"); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, T); ctx.lineTo(x, T + ph); ctx.stroke();
+      this.series.forEach((s, i) => {
+        ctx.beginPath(); ctx.arc(x, Y(best.v[i]), 4, 0, Math.PI * 2);
+        ctx.fillStyle = css(s.color); ctx.fill();
+        ctx.lineWidth = 2; ctx.strokeStyle = css("--surface-1"); ctx.stroke();
+      });
+      this.showTip(best, now, x);
+    }
+  }
+  showTip(d, now, x) {
+    const tip = this.tip;
+    const head = document.createElement("div"); head.className = "muted";
+    head.textContent = `−${fmt(now - d.t, 2)} s`;
+    const rows = this.series.map((s, i) => {
+      const r = document.createElement("div"); r.className = "row";
+      const k = document.createElement("i"); k.style.setProperty("--c", `var(${s.color})`);
+      const b = document.createElement("b"); b.textContent = `${fmt(d.v[i], this.digits)} ${this.unit}`;
+      const n = document.createElement("span"); n.className = "muted"; n.textContent = s.label;
+      r.append(k, b, n); return r;
+    });
+    tip.replaceChildren(head, ...rows);
+    tip.style.display = "block";
+    const box = this.c.getBoundingClientRect(), card = this.c.parentElement.getBoundingClientRect();
+    let left = box.left - card.left + x + 12;
+    if (left + tip.offsetWidth > card.width - 8) left = box.left - card.left + x - tip.offsetWidth - 12;
+    tip.style.left = `${left}px`; tip.style.top = `${box.top - card.top + 8}px`;
+  }
+}
+function niceStep(raw) {
+  const p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p;
+  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
+}
+function fmtTick(v, step) {
+  const d = step >= 1 ? 0 : Math.min(3, Math.ceil(-Math.log10(step)));
+  return (Math.abs(v) < step / 1e6 ? 0 : v).toLocaleString("pt-BR", { maximumFractionDigits: d });
+}
+
+const XYZ = (a, b, c) => [{ label: a, color: "--series-1" }, { label: b, color: "--series-2" }, { label: c, color: "--series-3" }];
+const charts = {
+  euler: new LiveChart($("chEuler"), $("lgEuler"), XYZ("roll", "pitch", "").slice(0, 2), "°", 2),
+  acc: new LiveChart($("chAcc"), $("lgAcc"), XYZ("ax", "ay", "az"), "g", 3),
+  gyro: new LiveChart($("chGyro"), $("lgGyro"), XYZ("gx", "gy", "gz"), "°/s", 1),
+  grav: new LiveChart($("chGrav"), $("lgGrav"), XYZ("gx", "gy", "gz"), "m/s²", 2),
+  yaw: new LiveChart($("chYaw"), $("lgYaw"), [{ label: "bruto", color: "--series-1" }, { label: "filtrado", color: "--series-2" }], "°", 2),
+};
+
+// ------------------------------------------------------------------ 3D view
+let R = null, yawTare = 0;
+function matFromQuat(q) {
+  const { qw: w, qx: x, qy: y, qz: z } = q;
+  return [[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+          [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+          [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]];
+}
+function matFromRot(m) {
+  return [[m.m00, m.m01, m.m02], [m.m10, m.m11, m.m12], [m.m20, m.m21, m.m22]];
+}
+const mulv = (M, v) => [0, 1, 2].map((i) => M[i][0] * v[0] + M[i][1] * v[1] + M[i][2] * v[2]);
+const transpose = (M) => [0, 1, 2].map((i) => [0, 1, 2].map((j) => M[j][i]));
+const VIEWS = { persp: [-35, 25], front: [0, 0], side: [-90, 0], top: [0, 90] };
+const matmul = (A, B) => A.map((r) => [0, 1, 2].map((j) => r[0] * B[0][j] + r[1] * B[1][j] + r[2] * B[2][j]));
+// Orientação exibida: matriz do sensor (corpo->mundo) corrigida pela calibração de montagem.
+function matFromEuler(r, p, y) {
+  [r, p, y] = [r, p, y].map((a) => a * Math.PI / 180);
+  const cr = Math.cos(r), sr = Math.sin(r), cp = Math.cos(p), sp = Math.sin(p), cy = Math.cos(y), sy = Math.sin(y);
+  return [[cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
+          [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
+          [-sp, cp * sr, cp * cr]];
+}
+function displayMatrix() {
+  let M;
+  const ef = last.euler_f?.v;
+  if (sigF() && ef) {
+    M = matFromEuler(ef.roll_deg, ef.pitch_deg, ef.yaw_deg); // já corrigido pela calibração no servidor
+  } else {
+    if (!R) return null;
+    M = $("oriT").checked ? transpose(R) : R;
+    M = matmul(M, transpose(calQ()));
+  }
+  if (yawTare) { const c0 = Math.cos(-yawTare), s0 = Math.sin(-yawTare); M = matmul([[c0, -s0, 0], [s0, c0, 0], [0, 0, 1]], M); }
+  return M;
+}
+const eulerFromM = (M) => ({
+  roll: Math.atan2(M[2][1], M[2][2]) * 180 / Math.PI,
+  pitch: -Math.asin(Math.max(-1, Math.min(1, M[2][0]))) * 180 / Math.PI,
+  yaw: Math.atan2(M[1][0], M[0][0]) * 180 / Math.PI,
+});
+function draw3D() {
+  const c = $("view3d"), ctx = c.getContext("2d"), dpr = window.devicePixelRatio || 1;
+  const W = c.clientWidth, H = c.clientHeight;
+  if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  const [azd, eld] = VIEWS[$("view3").value] || VIEWS.persp;
+  const az = azd * Math.PI / 180, el = eld * Math.PI / 180, k = Math.min(W, H) / 7.5, cx = W / 2, cy = H / 2;
+  // câmera acima/à frente: pontos mais distantes sobem na tela; d maior = mais longe
+  const view = (p) => {
+    const x1 = p[0] * Math.cos(az) - p[1] * Math.sin(az), y1 = p[0] * Math.sin(az) + p[1] * Math.cos(az), z1 = p[2];
+    return { x: cx + k * x1, y: cy - k * (z1 * Math.cos(el) + y1 * Math.sin(el)), d: y1 * Math.cos(el) - z1 * Math.sin(el) };
+  };
+  // referência horizontal (mesa): grade no plano z = -0.6
+  ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1;
+  for (let i = -3; i <= 3; i++) {
+    let a = view([i, -3, -0.6]), b = view([i, 3, -0.6]); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    a = view([-3, i, -0.6]); b = view([3, i, -0.6]); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+  const M = displayMatrix();
+  if (!M) {
+    ctx.fillStyle = css("--text-secondary"); ctx.textAlign = "center"; ctx.font = "13px system-ui";
+    ctx.fillText("sem dados de orientação — ative o fluxo matriz ou quatérnio", W / 2, H / 2); return;
+  }
+  const a = 2.2, b = 1.4, h = 0.3;
+  const V = [[-a, -b, -h], [a, -b, -h], [a, b, -h], [-a, b, -h], [-a, -b, h], [a, -b, h], [a, b, h], [-a, b, h]].map((v) => view(mulv(M, v)));
+  const faces = [
+    { i: [4, 5, 6, 7], n: [0, 0, 1], top: true }, { i: [0, 3, 2, 1], n: [0, 0, -1] },
+    { i: [0, 1, 5, 4], n: [0, -1, 0] }, { i: [2, 3, 7, 6], n: [0, 1, 0] },
+    { i: [1, 2, 6, 5], n: [1, 0, 0] }, { i: [0, 4, 7, 3], n: [-1, 0, 0] },
+  ];
+  const light = [0.3, -0.5, 0.8], n0 = view([0, 0, 0]);
+  for (const f of faces) {
+    const n = mulv(M, f.n);
+    if (view(n).d - n0.d > 1e-6) continue; // face de costas
+    const lum = 0.55 + 0.45 * Math.max(0, n[0] * light[0] + n[1] * light[1] + n[2] * light[2]);
+    ctx.beginPath(); f.i.forEach((j, q) => q ? ctx.lineTo(V[j].x, V[j].y) : ctx.moveTo(V[j].x, V[j].y)); ctx.closePath();
+    ctx.fillStyle = css(f.top ? "--board" : "--board-edge"); ctx.fill();
+    ctx.fillStyle = "#000"; ctx.globalAlpha = (1 - lum) * 0.35; ctx.fill(); ctx.globalAlpha = 1;
+    ctx.strokeStyle = css("--surface-1"); ctx.lineWidth = 1; ctx.stroke();
+  }
+  // eixos do sensor
+  const o = view(mulv(M, [0, 0, 0]));
+  [[3, 0, 0], [0, 2.4, 0], [0, 0, 2]].forEach((v, i) => {
+    const p = view(mulv(M, v)), col = css(`--series-${i + 1}`);
+    if (Math.hypot(p.x - o.x, p.y - o.y) < 6) return; // eixo apontando para a câmera
+    ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(o.x, o.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+    ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+    ctx.fillStyle = css("--text-primary"); ctx.font = "600 12px system-ui"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    ctx.fillText("XYZ"[i], p.x + 7, p.y);
+  });
+}
+
+// ------------------------------------------------------------------ compass dial
+function drawDial(hdg) {
+  const c = $("dial"), ctx = c.getContext("2d"), dpr = window.devicePixelRatio || 1, S = c.clientWidth;
+  if (c.width !== Math.round(S * dpr)) { c.width = c.height = Math.round(S * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, S, S);
+  const r = S / 2 - 14, cx = S / 2, cy = S / 2;
+  ctx.strokeStyle = css("--axis"); ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+  for (let a = 0; a < 360; a += 30) {
+    const t = (a - 90) * Math.PI / 180, l = a % 90 ? 6 : 10;
+    ctx.beginPath(); ctx.moveTo(cx + Math.cos(t) * r, cy + Math.sin(t) * r);
+    ctx.lineTo(cx + Math.cos(t) * (r - l), cy + Math.sin(t) * (r - l)); ctx.stroke();
+  }
+  ctx.fillStyle = css("--text-secondary"); ctx.font = "11px system-ui"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ["0°", "90°", "180°", "270°"].forEach((s, i) => { const t = (i * 90 - 90) * Math.PI / 180; ctx.fillText(s, cx + Math.cos(t) * (r - 24), cy + Math.sin(t) * (r - 22)); });
+  if (hdg == null) return;
+  const t = (hdg - 90) * Math.PI / 180;
+  ctx.strokeStyle = css("--series-1"); ctx.lineWidth = 3; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(t) * (r - 14), cy + Math.sin(t) * (r - 14)); ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.fillStyle = css("--text-primary"); ctx.fill();
+}
+
+// ------------------------------------------------------------------ spin test
+const SPIN_SRC = { heading: "heading", euler: "euler.yaw", yawf: "yaw filtrado", quat: "quatérnio (yaw)", gyro: "giroscópio integrado" };
+const spin = { running: false, start: 0, acc: {}, prev: {}, seen: {} };
+function spinReset() { for (const k in SPIN_SRC) { spin.acc[k] = 0; spin.prev[k] = null; } spin.start = latestT; renderSpin(); }
+function spinFeed(src, angle, t) {
+  spin.seen[src] = latestT;
+  if (!spin.running) { spin.prev[src] = angle; return; }
+  if (spin.prev[src] != null) spin.acc[src] += wrap180(angle - spin.prev[src]);
+  spin.prev[src] = angle;
+}
+function spinGyro(rate, t) {
+  spin.seen.gyro = latestT;
+  if (spin.running && spin.prev.gyro) spin.acc.gyro += (rate + spin.prev.gyro.r) / 2 * (t - spin.prev.gyro.t);
+  spin.prev.gyro = { r: rate, t };
+}
+function renderSpin() {
+  const turns = parseFloat($("spinTurns").value) || 1, exp = 360 * turns, main = $("spinSrc").value;
+  const v = spin.acc[main] || 0;
+  $("spinHero").firstChild.textContent = `${fmt(v, 1)}°`;
+  $("spinHero").lastChild.textContent = `  razão ${fmt(Math.abs(v) / exp, 3)}`;
+  $("spinSub").textContent = spin.running ? `medindo há ${fmt(latestT - spin.start, 0)} s · esperado ${fmt(exp, 0)}°` : "parado";
+  $("spinTable").replaceChildren(...Object.entries(SPIN_SRC).map(([k, label]) => {
+    const tr = document.createElement("tr"), a = spin.acc[k] || 0;
+    const live = spin.seen[k] && latestT - spin.seen[k] < 2;
+    const cells = live ? [label, `${fmt(a, 1)}°`, fmt(a / 360, 3), fmt(Math.abs(a) / exp, 3)] : [label, "sem dados", "", ""];
+    if (!live) tr.className = "muted";
+    cells.forEach((s, i) => {
+      const td = document.createElement("td"); td.textContent = s; if (i) td.className = "num"; tr.append(td);
+    });
+    return tr;
+  }));
+}
+$("spinStart").onclick = () => {
+  spin.running = !spin.running;
+  if (spin.running) spinReset();
+  $("spinStart").textContent = spin.running ? "Parar" : "Iniciar";
+  renderSpin();
+};
+$("spinReset").onclick = spinReset;
+spinReset();
+
+// ------------------------------------------------------------------ calibration
+// Q: rotação fixa (sensor -> placa) que leva a gravidade medida em repouso para +Z.
+// Aplicada a vetores (v_placa = Q·v_sensor) e à orientação (M = R·Qᵀ).
+const I3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+const norm3 = (v) => { const n = Math.hypot(...v) || 1; return v.map((x) => x / n); };
+const deg = (r) => r * 180 / Math.PI;
+const tiltOf = (u) => deg(Math.acos(Math.max(-1, Math.min(1, norm3(u)[2]))));
+function rotToZ(u) {
+  u = norm3(u);
+  const ax = [u[1], -u[0], 0];                 // u × ẑ
+  const s = Math.hypot(ax[0], ax[1]), c = u[2];
+  if (s < 1e-9) return c > 0 ? I3 : [[1, 0, 0], [0, -1, 0], [0, 0, -1]];
+  const k = ax.map((x) => x / s), K = [[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]], K2 = matmul(K, K);
+  return [0, 1, 2].map((i) => [0, 1, 2].map((j) => (i === j ? 1 : 0) + s * K[i][j] + (1 - c) * K2[i][j]));
+}
+let cal = null, calLoadedFor = null, collector = null, calCancel = false;
+const calOn = () => !!(cal && cal.Q && $("calApply").checked);
+const calQ = () => calOn() ? cal.Q : I3;
+const gyroBias = () => calOn() && cal.gyroBias ? cal.gyroBias : [0, 0, 0];
+const streamOn = (k) => (status.streams || []).includes(k);
+
+// detector de imobilidade (últimos 2 s)
+const stillBuf = { g: [], w: [] };
+function stillState() {
+  const now = latestT, g = stillBuf.g.filter((x) => now - x.t < 2), w = stillBuf.w.filter((x) => now - x.t < 2);
+  if (g.length < 20 || w.length < 8) return { ok: false, why: "sem dados (ative gravidade e raw)" };
+  const m = norm3([0, 1, 2].map((i) => g.reduce((a, x) => a + x.u[i], 0) / g.length));
+  const dev = Math.max(...g.map((x) => deg(Math.acos(Math.min(1, x.u[0] * m[0] + x.u[1] * m[1] + x.u[2] * m[2])))));
+  const wmax = Math.max(...w.map((x) => x.w)), wmean = w.reduce((a, x) => a + x.w, 0) / w.length;
+  // Limiares medidos com o BSN em repouso: oscilação da gravidade ~1,3–1,9° e |ω| médio ~0,9 °/s (ruído do sensor).
+  const ok = dev < 3 && wmean < 2 && wmax < 8;
+  return { ok, dev, wmax, why: ok ? "parado" : `em movimento (${fmt(wmean, 1)} °/s, ${fmt(dev, 1)}°)` };
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// direção "para cima" média recente (no referencial do sensor) — suaviza o ruído do DMP
+function meanUp(sec = 1.5) {
+  const g = stillBuf.g.filter((x) => latestT - x.t < sec);
+  if (!g.length) return null;
+  return norm3([0, 1, 2].map((i) => g.reduce((a, x) => a + x.u[i], 0) / g.length));
+}
+function calMsg(t) { $("calMsg").textContent = t; }
+async function ensureCalStreams() {
+  const need = ["gravity", "raw", "heading"].filter((k) => !streamOn(k));
+  if (need.length) { await post("/api/streams", { streams: [...new Set([...(status.streams || []), ...need])] }); await sleep(2500); }
+}
+async function captureStill(label, seconds = 5) {
+  await ensureCalStreams();
+  for (;;) {
+    const t0 = Date.now();
+    while (!stillState().ok) {
+      if (calCancel) throw new Error("cancelado");
+      if (Date.now() - t0 > 45000) throw new Error("o BSN não ficou parado por 45 s");
+      calMsg(`${label}: aguardando o BSN ficar parado — ${stillState().why}`);
+      await sleep(200);
+    }
+    collector = { g: [], w: [], h: [] };
+    const end = Date.now() + seconds * 1000;
+    let moved = false;
+    while (Date.now() < end) {
+      if (calCancel) { collector = null; throw new Error("cancelado"); }
+      if (!stillState().ok) { moved = true; break; }
+      calMsg(`${label}: medindo… ${fmt((end - Date.now()) / 1000, 1)} s (não toque no BSN)`);
+      await sleep(100);
+    }
+    const c = collector; collector = null;
+    if (moved || c.g.length < 100) { calMsg(`${label}: movimento detectado, recomeçando…`); await sleep(800); continue; }
+    const mean = (arr, i) => arr.reduce((a, x) => a + x[i], 0) / arr.length;
+    const hs = c.h.length ? deg(Math.atan2(c.h.reduce((a, x) => a + Math.sin(x * Math.PI / 180), 0), c.h.reduce((a, x) => a + Math.cos(x * Math.PI / 180), 0))) : null;
+    return { u: norm3([0, 1, 2].map((i) => mean(c.g, i))), gyro: c.w.length ? [0, 1, 2].map((i) => mean(c.w, i)) : [0, 0, 0], heading: hs, n: c.g.length };
+  }
+}
+async function saveCal() {
+  if (!status.mac) return;
+  await post("/api/calibration", { mac: status.mac, cal });
+}
+function setCalBusy(busy) {
+  $("cal1").disabled = $("cal2").disabled = $("calClear").disabled = busy;
+  $("calCancel").hidden = !busy;
+}
+async function runCal1() {
+  calCancel = false; setCalBusy(true);
+  try {
+    const a = await captureStill("Nivelar");
+    cal = { method: "1 posição", date: new Date().toISOString(), Q: rotToZ(a.u), gyroBias: a.gyro, tiltRaw: tiltOf(a.u), tableTilt: null, u: a.u };
+    await saveCal();
+    calMsg(`Calibrado: corrigida inclinação de ${fmt(cal.tiltRaw, 2)}° e bias do giroscópio. Inclui a inclinação da mesa — use "2 posições" para separar.`);
+  } catch (e) { calMsg(`Calibração não concluída: ${e.message}`); }
+  setCalBusy(false); renderCal();
+}
+let cal2Resolve = null;
+async function runCal2() {
+  calCancel = false; setCalBusy(true);
+  try {
+    const a = await captureStill("Posição 1 de 2");
+    calMsg("Agora gire o BSN 180° sobre a mesa, sem levantá-lo (encoste uma lateral numa régua ou na borda), solte e clique em Continuar.");
+    $("cal2").disabled = false; $("cal2").textContent = "Continuar";
+    await new Promise((r) => { cal2Resolve = r; });
+    $("cal2").disabled = true;
+    const b = await captureStill("Posição 2 de 2");
+    const turn = a.heading != null && b.heading != null ? Math.abs(wrap180(b.heading - a.heading)) : null;
+    if (turn != null && (turn < 150 || turn > 210)) throw new Error(`o giro medido foi ${fmt(turn, 0)}°, esperado ~180°. Repita.`);
+    const mount = norm3([0, 1, 2].map((i) => a.u[i] + b.u[i]));
+    const d = Math.hypot(a.u[0] - b.u[0], a.u[1] - b.u[1], a.u[2] - b.u[2]);
+    cal = { method: "2 posições", date: new Date().toISOString(), Q: rotToZ(mount),
+      gyroBias: [0, 1, 2].map((i) => (a.gyro[i] + b.gyro[i]) / 2), tiltRaw: tiltOf(mount),
+      tableTilt: deg(Math.asin(Math.min(1, d / 2))), turn, u: mount };
+    await saveCal();
+    calMsg(`Calibrado: erro do sensor ${fmt(cal.tiltRaw, 2)}°, mesa inclinada ${fmt(cal.tableTilt, 2)}° (giro medido ${turn == null ? "—" : fmt(turn, 0) + "°"}).`);
+  } catch (e) { calMsg(`Calibração não concluída: ${e.message}`); }
+  $("cal2").textContent = "2 posições (180°)"; cal2Resolve = null;
+  setCalBusy(false); renderCal();
+}
+$("cal1").onclick = runCal1;
+$("cal2").onclick = () => { if (cal2Resolve) { const r = cal2Resolve; cal2Resolve = null; r(); } else runCal2(); };
+$("calCancel").onclick = () => { calCancel = true; if (cal2Resolve) { const r = cal2Resolve; cal2Resolve = null; r(); } };
+$("calClear").onclick = async () => { cal = null; await saveCal(); calMsg("Calibração removida."); renderCal(); };
+$("calApply").onchange = () => {
+  for (const c of Object.values(charts)) c.clear();
+  post("/api/filter", { use_calibration: $("calApply").checked, reset: true });
+  renderCal();
+};
+async function loadCal(mac) {
+  calLoadedFor = mac;
+  try { const d = backend ? backend.calibracoes() : await (await fetch("/api/calibration")).json(); cal = d[mac] || null; } catch { cal = null; }
+  if (cal) calMsg(`Calibração carregada (${cal.method}, ${new Date(cal.date).toLocaleString("pt-BR")}).`);
+  renderCal();
+}
+function renderCal() {
+  $("cGyro").textContent = cal && cal.gyroBias ? cal.gyroBias.map((x) => fmt(x / (parseFloat($("gyroLsb").value) || 32), 2)).join(" · ") : "—";
+  $("cTable").textContent = cal ? (cal.tableTilt == null ? "só com 2 posições" : `${fmt(cal.tableTilt, 2)}°`) : "—";
+  $("cWhen").textContent = cal ? `${cal.method} · ${new Date(cal.date).toLocaleString("pt-BR")}` : "nenhuma";
+  $("roNote").textContent = calOn() ? "Ângulos corrigidos pela calibração de nivelamento." : "Ângulos do sensor, sem calibração.";
+  $("eulerSub").textContent = sigF() ? "Filtrado (Kalman) a partir da matriz corrigida pela calibração; yaw no card Filtros"
+    : calOn() && streamOn("rotmat") ? "Bruto, da matriz de rotação corrigida pela calibração; yaw no card Filtros" : "Fluxo euler do DMP, sem correção; yaw no card Filtros";
+  const sti = stillState(), pill = $("stillPill");
+  const [ico, col, lbl] = sti.ok ? ["●", "--good", "parado"] : sti.why.startsWith("sem") ? ["○", "--text-secondary", sti.why] : ["◌", "--warning", sti.why];
+  pill.querySelector(".ico").textContent = ico; pill.querySelector(".ico").style.color = `var(${col})`; pill.querySelector(".lbl").textContent = lbl;
+  const u = meanUp();
+  if (u) {
+    $("cTiltRaw").textContent = `${fmt(tiltOf(u), 2)}°`;
+    $("cTiltCal").textContent = calOn() ? `${fmt(tiltOf(mulv(cal.Q, u)), 2)}°` : "—";
+  }
+}
+function drawLevel() {
+  const c = $("level"), ctx = c.getContext("2d"), dpr = window.devicePixelRatio || 1, S = c.clientWidth;
+  if (c.width !== Math.round(S * dpr)) { c.width = c.height = Math.round(S * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, S, S);
+  const r = S / 2 - 8, cx = S / 2, cy = S / 2, FULL = 10; // borda = 10°
+  ctx.strokeStyle = css("--axis"); ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = css("--grid");
+  for (const a of [1, 5]) { ctx.beginPath(); ctx.arc(cx, cy, r * a / FULL, 0, Math.PI * 2); ctx.stroke(); }
+  ctx.beginPath(); ctx.moveTo(cx - r, cy); ctx.lineTo(cx + r, cy); ctx.moveTo(cx, cy - r); ctx.lineTo(cx, cy + r); ctx.stroke();
+  ctx.fillStyle = css("--text-secondary"); ctx.font = "10px system-ui"; ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+  ctx.fillText("1°", cx + r / FULL + 2, cy - 1); ctx.fillText("5°", cx + r * 5 / FULL + 2, cy - 1);
+  ctx.textAlign = "right"; ctx.fillText("+X", cx + r - 2, cy + 12); ctx.textAlign = "center"; ctx.fillText("+Y", cx + 12, cy - r + 12);
+  const up = meanUp();
+  if (!up) { $("levelVal").textContent = "—"; return; }
+  const u = norm3(mulv(calQ(), up));
+  const tilt = tiltOf(u);
+  // a bolha vai para o lado mais alto (componente horizontal do vetor "para cima" no referencial da placa)
+  const hx = deg(Math.asin(Math.max(-1, Math.min(1, u[0])))), hy = deg(Math.asin(Math.max(-1, Math.min(1, u[1]))));
+  const sc = Math.min(1, FULL / Math.max(1e-6, Math.hypot(hx, hy)));
+  const bx = cx + hx * sc * r / FULL, by = cy - hy * sc * r / FULL;
+  const level = tilt < 0.5;
+  ctx.beginPath(); ctx.arc(bx, by, 9, 0, Math.PI * 2);
+  ctx.fillStyle = css(level ? "--good" : "--series-1"); ctx.fill();
+  ctx.lineWidth = 2; ctx.strokeStyle = css("--surface-1"); ctx.stroke();
+  $("levelVal").textContent = `${fmt(tilt, 2)}°${level ? " ✓ nivelado" : ""}`;
+}
+
+// ------------------------------------------------------------------ samples
+function onSample(k, t, v) {
+  last[k] = { t, v };
+  latestT = Math.max(latestT, t);
+  const Q = calQ();
+  if (k === "euler") {
+    if (!sigF() && !(calOn() && streamOn("rotmat"))) charts.euler.push(t, [v.roll_deg, v.pitch_deg]);
+    spinFeed("euler", v.yaw_deg, t);
+  } else if (k === "raw") {
+    const al = parseFloat($("accLsb").value) || 1024, gl = parseFloat($("gyroLsb").value) || 32, b = gyroBias();
+    const w = mulv(Q, [(v.gx - b[0]) / gl, (v.gy - b[1]) / gl, (v.gz - b[2]) / gl]);
+    if (!sigF()) {
+      charts.acc.push(t, mulv(Q, [v.ax / al, v.ay / al, v.az / al]));
+      charts.gyro.push(t, w);
+      spinGyro(w[{ gx: 0, gy: 1, gz: 2 }[$("gyroAxis").value]], t);
+    }
+    stillBuf.w.push({ t, w: Math.hypot(...[(v.gx - b[0]) / gl, (v.gy - b[1]) / gl, (v.gz - b[2]) / gl]) });
+    if (stillBuf.w.length > 100) stillBuf.w.splice(0, 20);
+    if (collector) collector.w.push([v.gx, v.gy, v.gz]);
+  } else if (k === "gravity") {
+    const g = [v.gx_ms2, v.gy_ms2, v.gz_ms2];
+    if (!sigF()) charts.grav.push(t, mulv(Q, g));
+    stillBuf.g.push({ t, u: norm3(g) });
+    if (stillBuf.g.length > 400) stillBuf.g.splice(0, 100);
+    if (collector) collector.g.push(norm3(g));
+  } else if (k === "heading") {
+    spinFeed("heading", v.heading_deg, t);
+    if (collector) collector.h.push(v.heading_deg);
+  } else if (k === "quat") {
+    const M = matFromQuat(v);
+    spinFeed("quat", Math.atan2(M[1][0], M[0][0]) * 180 / Math.PI, t);
+    if ($("oriSrc").value === "quat") R = M;
+  } else if (k === "rotmat") {
+    const M = matFromRot(v);
+    if ($("oriSrc").value === "rotmat") R = M;
+    const e = eulerFromM(matmul($("oriT").checked ? transpose(M) : M, transpose(Q)));
+    lastRawEuler = e;
+    if (!sigF() && calOn()) charts.euler.push(t, [e.roll, e.pitch]);
+    noiseBuf.raw.push([t, e.roll, e.pitch]);
+  } else if (k === "euler_f") {
+    if (sigF()) charts.euler.push(t, [v.roll_deg, v.pitch_deg]);
+    if (lastRawEuler) charts.yaw.push(t, [lastRawEuler.yaw, v.yaw_deg]);
+    spinFeed("yawf", v.yaw_deg, t);
+    noiseBuf.f.push([t, v.roll_deg, v.pitch_deg]);
+    for (const b of [noiseBuf.raw, noiseBuf.f]) while (b.length && t - b[0][0] > 5) b.shift();
+  } else if (k === "raw_f") {
+    if (sigF()) {
+      charts.acc.push(t, [v.ax_g, v.ay_g, v.az_g]);
+      charts.gyro.push(t, [v.gx_dps, v.gy_dps, v.gz_dps]);
+      spinGyro(v[{ gx: "gx_dps", gy: "gy_dps", gz: "gz_dps" }[$("gyroAxis").value]], t);
+    }
+  } else if (k === "gravity_f") {
+    if (sigF()) charts.grav.push(t, [v.gx_ms2, v.gy_ms2, v.gz_ms2]);
+  }
+}
+let lastRawEuler = null;
+const noiseBuf = { raw: [], f: [] };
+
+// ------------------------------------------------------------------ filter card
+const F_NUM = ["kalman_q", "kalman_q_still", "kalman_r", "lowpass_hz", "yaw_scale"];
+const F_BOOL = ["drift_comp", "gyro_bias_online", "zero_rate"];
+for (const k of F_NUM) $(`f_${k}`).onchange = (e) => { const x = parseFloat(e.target.value); if (Number.isFinite(x)) post("/api/filter", { [k]: x }); };
+for (const k of F_BOOL) $(`f_${k}`).onchange = (e) => post("/api/filter", { [k]: e.target.checked });
+$("fReset").onclick = () => { post("/api/filter", { reset: true }); charts.yaw.clear(); };
+$("fScaleFromSpin").onclick = () => {
+  const turns = parseFloat($("spinTurns").value) || 1, meas = Math.abs(spin.acc.heading || 0);
+  if (meas < 90) { alert("Faça antes o teste de giro (pelo menos 1/4 de volta medida pelo heading)."); return; }
+  const scale = Math.round(360 * turns / meas * 1000) / 1000;
+  $("f_yaw_scale").value = scale; post("/api/filter", { yaw_scale: scale });
+};
+$("sig").onchange = () => { for (const c of Object.values(charts)) c.clear(); };
+const sdev = (a) => { if (a.length < 3) return null; const m = a.reduce((x, y) => x + y, 0) / a.length; return Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / a.length); };
+function renderFilter(f) {
+  if (!f) return;
+  const c = f.config || {};
+  for (const k of F_NUM) { const el = $(`f_${k}`); if (document.activeElement !== el && c[k] != null) el.value = c[k]; }
+  for (const k of F_BOOL) if (c[k] != null) $(`f_${k}`).checked = !!c[k];
+  const pill = $("fState"), [ico, col, lbl] = f.still ? ["●", "--good", "parado · suavização forte"] : ["◌", "--warning", "em movimento · modo ágil"];
+  pill.querySelector(".ico").textContent = ico; pill.querySelector(".ico").style.color = `var(${col})`; pill.querySelector(".lbl").textContent = lbl;
+  $("fDrift").textContent = `${fmt(f.drift_dps, 3)} °/s (${fmt(f.drift_dps * 60, 1)} °/min)`;
+  $("fOffset").textContent = `${fmt(f.yaw_offset_deg, 1)}°`;
+  $("fBias").textContent = (f.gyro_bias_dps || []).map((x) => fmt(x, 2)).join(" · ");
+}
+function renderNoise() {
+  const r1 = sdev(noiseBuf.raw.map((x) => x[1])), r2 = sdev(noiseBuf.raw.map((x) => x[2]));
+  const f1 = sdev(noiseBuf.f.map((x) => x[1])), f2 = sdev(noiseBuf.f.map((x) => x[2]));
+  $("fNoise").textContent = r1 == null || f1 == null ? "—" : `bruto ${fmt(r1, 2)}° / ${fmt(r2, 2)}° → filtrado ${fmt(f1, 2)}° / ${fmt(f2, 2)}°`;
+}
+
+// ------------------------------------------------------------------ status UI
+const STATE_UI = {
+  conectado: ["●", "--good"], conectando: ["◌", "--warning"], procurando: ["◌", "--warning"],
+  erro: ["✕", "--critical"], desconectado: ["○", "--text-secondary"],
+};
+function onStatus(s) {
+  const prevStreams = JSON.stringify(status.streams), prevAvail = JSON.stringify(status.available);
+  status = s;
+  const [ico, col] = STATE_UI[s.state] || ["?", "--text-secondary"];
+  const st = $("status"); st.querySelector(".ico").textContent = ico; st.querySelector(".ico").style.color = `var(${col})`;
+  st.querySelector(".lbl").textContent = s.state + (s.error ? ` — ${s.error}` : "");
+  if (backend) { $("devName").hidden = !s.nome; $("devName").textContent = s.nome ? `BSN: ${s.nome}` : ""; }
+  else if (s.mac && !$("mac").value) $("mac").value = s.mac;
+  if (s.state === "conectado" && s.mac && calLoadedFor !== s.mac) loadCal(s.mac);
+  $("battery").textContent = s.battery == null ? "Bateria —" : `Bateria ${s.battery}%`;
+  const busy = ["conectando", "procurando"].includes(s.state);
+  $("btnConnect").disabled = busy || s.state === "conectado";
+  $("btnDisconnect").disabled = s.state !== "conectado";
+  $("btnRec").disabled = s.state !== "conectado";
+  $("btnRec").classList.toggle("on", !!s.recording);
+  $("btnRec").textContent = s.recording ? "■ Parar gravação" : "● Gravar CSV";
+  $("btnRec").title = s.recording ? `Gravando ${s.recording}` : backend ? "Grava os fluxos ativos em CSV (baixa um .zip ao parar)" : "Grava os fluxos ativos em CSV (pasta dados/)";
+  if (JSON.stringify(s.available) !== prevAvail || JSON.stringify(s.streams) !== prevStreams) buildChecks();
+  for (const k of s.available || []) {
+    const el = document.getElementById(`hz-${k}`);
+    if (el) el.textContent = s.streams.includes(k) ? `${fmt(s.rates[k] || 0, 1)} Hz` : "";
+  }
+  renderInfo(s.info || {});
+  renderFilter(s.filter);
+}
+function buildChecks() {
+  const box = $("streamChecks");
+  box.replaceChildren(...(status.available || []).map((k) => {
+    const l = document.createElement("label"); l.className = "chk";
+    const cb = document.createElement("input"); cb.type = "checkbox"; cb.value = k;
+    cb.checked = status.streams.includes(k); cb.disabled = status.state !== "conectado";
+    cb.onchange = () => post("/api/streams", { streams: [...box.querySelectorAll("input:checked")].map((x) => x.value) });
+    const name = document.createElement("span"); name.textContent = STREAM_LABEL[k] || k;
+    const hz = document.createElement("span"); hz.className = "hz"; hz.id = `hz-${k}`;
+    l.append(cb, name, hz); return l;
+  }));
+}
+let infoKey = "";
+function renderInfo(info) {
+  const key = JSON.stringify(info); if (key === infoKey) return; infoKey = key;
+  $("infoTable").replaceChildren(...Object.values(info).map((x) => {
+    const tr = document.createElement("tr"), a = document.createElement("td"), b = document.createElement("td");
+    a.textContent = x.desc;
+    b.textContent = x.error ? `erro: ${x.error}` : (x.value ? Object.entries(x.value).map(([k, v]) => `${k}: ${typeof v === "number" ? fmt(v, Number.isInteger(v) ? 0 : 2) : v}`).join(" · ") : x.hex);
+    tr.append(a, b); return tr;
+  }));
+}
+function renderValues() {
+  const rows = [];
+  for (const k of Object.keys(last).sort()) {
+    for (const [f, v] of Object.entries(last[k].v)) {
+      const tr = document.createElement("tr");
+      [STREAM_LABEL[k] || k, f, typeof v === "number" ? fmt(v, Number.isInteger(v) ? 0 : 4) : String(v)].forEach((s, i) => {
+        const td = document.createElement("td"); td.textContent = s; if (i === 2) td.className = "num"; tr.append(td);
+      });
+      rows.push(tr);
+    }
+  }
+  $("valTable").replaceChildren(...rows);
+  const DM = displayMatrix(), ed = last.euler?.v;
+  const e = DM ? eulerFromM(DM) : ed ? { roll: ed.roll_deg, pitch: ed.pitch_deg, yaw: ed.yaw_deg } : null;
+  $("roRoll").textContent = e ? `${fmt(e.roll, 1)}°` : "—";
+  $("roPitch").textContent = e ? `${fmt(e.pitch, 1)}°` : "—";
+  $("roYaw").textContent = e ? `${fmt(e.yaw, 1)}°` : "—";
+  renderCal();
+  renderNoise();
+  const h = last.heading?.v.heading_deg;
+  $("dialVal").textContent = h == null ? "—" : `${fmt(h, 1)}°`;
+  const r = last.raw?.v, al = parseFloat($("accLsb").value) || 1024;
+  $("accNorm").textContent = r ? `· |a| = ${fmt(Math.hypot(r.ax, r.ay, r.az) / al, 3)} g` : "";
+  const g = last.gravity?.v;
+  $("gravNorm").textContent = g ? `· |g| = ${fmt(Math.hypot(g.gx_ms2, g.gy_ms2, g.gz_ms2), 2)} m/s²` : "";
+  renderSpin();
+}
+
+// ------------------------------------------------------------------ wiring
+async function post(path, body) {
+  if (backend) return backend.post(path, body || {});  // sem await antes: o Bluetooth exige o clique "fresco"
+  try { await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) }); }
+  catch (e) { console.error(e); }
+}
+$("btnConnect").onclick = () => post("/api/connect", { mac: backend ? null : ($("mac").value.trim() || null) });
+$("btnDisconnect").onclick = () => post("/api/disconnect");
+$("btnRec").onclick = () => post("/api/record", { on: !status.recording });
+$("btnPause").onclick = () => {
+  paused = !paused; pauseNow = latestT;
+  $("btnPause").textContent = paused ? "Continuar" : "Pausar"; $("btnPause").classList.toggle("on", paused);
+};
+$("window").onchange = (e) => { windowS = parseInt(e.target.value, 10); };
+$("btnTare").onclick = () => { const e = last.euler?.v; yawTare = e ? e.yaw_deg * Math.PI / 180 : 0; };
+const THEMES = ["auto", "light", "dark"]; let themeI = 0;
+$("btnTheme").onclick = () => {
+  themeI = (themeI + 1) % 3; const t = THEMES[themeI];
+  if (t === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  $("btnTheme").textContent = `Tema: ${{ auto: "auto", light: "claro", dark: "escuro" }[t]}`;
+};
+
+function receber(itens) {
+  for (const it of itens) {
+    if (it.type === "s") onSample(it.k, it.t, it.v);
+    else if (it.type === "status") onStatus(it);
+  }
+}
+async function iniciar() {
+  // Servido pelo bsn_viewer.py (há /api/state)? Senão, conexão direta pelo navegador.
+  const modo = new URLSearchParams(location.search).get("modo");
+  let servidor = false;
+  if (modo !== "ble") {
+    try { const r = await fetch("/api/state", { cache: "no-store" }); servidor = r.ok && (r.headers.get("Content-Type") || "").includes("json"); } catch { servidor = false; }
+  }
+  if (servidor) { connectEvents(); return; }
+  backend = new BsnBle.BleBackend();
+  $("mac").hidden = true;
+  $("btnConnect").textContent = "Conectar à BSN";
+  if (!backend.suportado) {
+    const a = $("aviso"); a.hidden = false;
+    a.textContent = window.isSecureContext
+      ? "Este navegador não tem Web Bluetooth. Abra esta página no Google Chrome ou no Microsoft Edge (Windows, Linux, macOS ou Android)."
+      : "A conexão Bluetooth só funciona em páginas https (ou localhost).";
+  }
+  backend.assinar(receber);
+}
+function connectEvents() {
+  const es = new EventSource("/events");
+  es.onmessage = (ev) => {
+    for (const it of JSON.parse(ev.data)) {
+      if (it.type === "s") onSample(it.k, it.t, it.v);
+      else if (it.type === "status") onStatus(it);
+    }
+  };
+  es.onerror = () => {
+    onStatus({ ...status, state: "erro", error: "servidor do painel indisponível" });
+    es.close(); setTimeout(connectEvents, 2000);
+  };
+}
+iniciar();
+
+function frame() {
+  const now = paused ? pauseNow : latestT;
+  for (const c of Object.values(charts)) c.draw(now);
+  draw3D(); drawDial(last.heading?.v.heading_deg); drawLevel();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+setInterval(renderValues, 200);
+</script>
+</body>
+</html>

@@ -1,0 +1,330 @@
+// Conexão direta com o BSN pelo navegador (Web Bluetooth), no lugar do servidor tools/bsn_viewer.py.
+// Expõe a mesma "API" que o painel usava por HTTP (post("/api/..."), eventos de status e amostras),
+// então a interface é a mesma nos dois modos. Mapa GATT: bsn/gatt_map.py.
+"use strict";
+(function (raiz) {
+  const u = (s) => `e40f${s}-1fbf-11e8-b467-0ed5f89f718b`;
+  const SERV_CONFIG = u("0300"), SERV_MOVIMENTO = u("0400");
+
+  // ------------------------------------------------------------ decodificadores (little-endian)
+  const i32 = (d, o) => d.getInt32(o, true), i16 = (d, o) => d.getInt16(o, true), u16 = (d, o) => d.getUint16(o, true);
+  const u32 = (d, o) => d.getUint32(o, true), f32 = (d, o) => d.getFloat32(o, true);
+  const ascii = (d) => new TextDecoder().decode(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
+  const hex8 = (x) => "0x" + x.toString(16).padStart(8, "0");
+  const hexBytes = (d) => [...new Uint8Array(d.buffer, d.byteOffset, d.byteLength)].map((b) => b.toString(16).padStart(2, "0")).join(" ");
+
+  const FLUXOS = [
+    { key: "quat", uuid: u("0401"), dec: (d) => ({ qw: i32(d, 0) / 2 ** 30, qx: i32(d, 4) / 2 ** 30, qy: i32(d, 8) / 2 ** 30, qz: i32(d, 12) / 2 ** 30 }) },
+    { key: "raw", uuid: u("0402"), dec: (d) => { const k = ["ax", "ay", "az", "gx", "gy", "gz", "mx", "my", "mz"], o = {}; k.forEach((n, i) => { o[n] = i16(d, 2 * i); }); return o; } },
+    { key: "euler", uuid: u("0403"), dec: (d) => ({ roll_deg: i32(d, 0) / 65536, pitch_deg: i32(d, 4) / 65536, yaw_deg: i32(d, 8) / 65536 }) },
+    { key: "rotmat", uuid: u("0404"), dec: (d) => { const o = {}; for (let i = 0; i < 9; i++) o[`m${Math.floor(i / 3)}${i % 3}`] = i16(d, 2 * i) / 16384; return o; } },
+    { key: "heading", uuid: u("0405"), dec: (d) => ({ heading_deg: i32(d, 0) / 65536 }) },
+    { key: "gravity", uuid: u("0406"), dec: (d) => ({ gx_ms2: f32(d, 0), gy_ms2: f32(d, 4), gz_ms2: f32(d, 8) }) },
+    { key: "steps", uuid: u("0407"), dec: (d) => ({ n_steps: u16(d, 0), feature1: hex8(u32(d, 2)), feature2: hex8(u32(d, 6)) }), oculto: true },
+  ];
+  const DISPONIVEIS = ["quat", "raw", "euler", "rotmat", "heading", "gravity"];
+  const PADRAO = ["raw", "euler", "rotmat", "heading", "gravity"];
+
+  const CONFIG = [
+    { key: "cfg_fusion", uuid: u("0301"), desc: "Fusão: freq u8 + features u32 (escrita sem efeito)", dec: (d) => ({ frequency_hz: d.getUint8(0), feature: hex8(u32(d, 1)) }) },
+    { key: "cfg_name", uuid: u("0302"), desc: "Nome curto", dec: (d) => ({ text: ascii(d) }) },
+    { key: "cfg_conn", uuid: u("0303"), desc: "Parâmetros de conexão (min/max intervalo, latência, timeout)",
+      dec: (d) => ({ min_interval_ms: u16(d, 0) * 1.25, max_interval_ms: u16(d, 2) * 1.25, slave_latency: u16(d, 4), supervision_timeout_ms: u16(d, 6) * 10 }) },
+    { key: "cfg_fw", uuid: u("0304"), desc: "Versão de firmware",
+      dec: (d) => { const b = [0, 1, 2].map((i) => d.getUint8(i)); return { version: b.every((x) => x === 255) ? "não definida (ff ff ff)" : b.join(".") }; } },
+    { key: "cfg_cal", uuid: u("0305"), desc: "Calibração da detecção de movimento (enabled, threshold, 2x u32)",
+      dec: (d) => ({ enabled: d.getUint8(0), threshold: d.getUint8(1), feature1: hex8(u32(d, 2)), feature2: hex8(u32(d, 6)) }) },
+    { key: "cfg_adv", uuid: u("0307"), desc: "Parâmetros de anúncio (intervalo, timeout)", dec: (d) => ({ adv_interval_ms: u16(d, 0) * 0.625, adv_timeout_s: d.getUint8(2) }) },
+    { key: "cfg_url", uuid: u("0308"), desc: "URL Eddystone", dec: (d) => ({ text: ascii(d) }) },
+  ];
+
+  // ------------------------------------------------------------ zip (sem compressão) para baixar os CSVs
+  const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  const crc32 = (b) => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  function zip(arquivos) { // [{nome, texto}]
+    const enc = new TextEncoder(), partes = [], central = [];
+    let pos = 0;
+    const agora = new Date();
+    const dosT = (agora.getHours() << 11) | (agora.getMinutes() << 5) | (agora.getSeconds() >> 1);
+    const dosD = ((agora.getFullYear() - 1980) << 9) | ((agora.getMonth() + 1) << 5) | agora.getDate();
+    for (const a of arquivos) {
+      const nome = enc.encode(a.nome), dados = enc.encode(a.texto), crc = crc32(dados);
+      const h = new DataView(new ArrayBuffer(30));
+      [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [8, 0, 2], [10, dosT, 2], [12, dosD, 2], [14, crc, 4], [18, dados.length, 4], [22, dados.length, 4], [26, nome.length, 2], [28, 0, 2]]
+        .forEach(([o, v, n]) => (n === 4 ? h.setUint32(o, v, true) : h.setUint16(o, v, true)));
+      const c = new DataView(new ArrayBuffer(46));
+      [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [10, 0, 2], [12, dosT, 2], [14, dosD, 2], [16, crc, 4], [20, dados.length, 4], [24, dados.length, 4],
+        [28, nome.length, 2], [30, 0, 2], [32, 0, 2], [34, 0, 2], [36, 0, 2], [38, 0, 4], [42, pos, 4]]
+        .forEach(([o, v, n]) => (n === 4 ? c.setUint32(o, v, true) : c.setUint16(o, v, true)));
+      partes.push(h, nome, dados);
+      central.push(c, nome);
+      pos += 30 + nome.length + dados.length;
+    }
+    const tamCentral = central.reduce((s, x) => s + x.byteLength, 0);
+    const fim = new DataView(new ArrayBuffer(22));
+    [[0, 0x06054b50, 4], [4, 0, 2], [6, 0, 2], [8, arquivos.length, 2], [10, arquivos.length, 2], [12, tamCentral, 4], [16, pos, 4], [20, 0, 2]]
+      .forEach(([o, v, n]) => (n === 4 ? fim.setUint32(o, v, true) : fim.setUint16(o, v, true)));
+    return new Blob([...partes, ...central, fim], { type: "application/zip" });
+  }
+  const carimbo = (d = new Date()) => {
+    const p = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  };
+
+  // ------------------------------------------------------------ calibração guardada no navegador
+  const CHAVE_CAL = "bsn_calibracao";
+  const lerCal = () => { try { return JSON.parse(localStorage.getItem(CHAVE_CAL)) || {}; } catch { return {}; } };
+
+  class BleBackend {
+    constructor() {
+      this.ouvintes = [];
+      this.estado = "desconectado"; this.erro = "";
+      this.dispositivo = null; this.gatt = null; this.chars = {}; this.streams = [];
+      this.bateria = null; this.info = {}; this.taxas = {};
+      this.smooth = new BsnFiltros.TimeSmoother();
+      this.pipeline = new BsnFiltros.MotionPipeline();
+      this.usarCal = true; this.rec = null; this.fila = Promise.resolve();
+      this.desconectando = false;
+      this.manipuladores = {};
+      setInterval(() => this.tique(), 1000);
+    }
+    get suportado() { return !!(navigator.bluetooth && window.isSecureContext); }
+
+    // -------------------------------------------------------- "API" do servidor antigo
+    post(caminho, corpo = {}) {
+      switch (caminho) {
+        case "/api/connect": return this.conectar();
+        case "/api/disconnect": return this.desconectar();
+        case "/api/streams": return this.definirFluxos(corpo.streams || []);
+        case "/api/record": return this.gravar(!!corpo.on);
+        case "/api/calibration": return this.salvarCal(corpo.mac, corpo.cal);
+        case "/api/filter": return this.configurarFiltro({ ...corpo });
+        default: return Promise.resolve();
+      }
+    }
+    calibracoes() { return lerCal(); }
+    assinar(fn) { this.ouvintes.push(fn); fn([this.status()]); }
+
+    emitir(itens) { for (const fn of this.ouvintes) fn(itens); }
+    status() {
+      return {
+        type: "status", state: this.estado, error: this.erro, mac: this.dispositivo ? this.dispositivo.id : null,
+        nome: this.dispositivo ? this.dispositivo.name : null, streams: this.streams, available: DISPONIVEIS, battery: this.bateria,
+        rates: Object.fromEntries(Object.entries(this.taxas).map(([k, v]) => [k, Math.round(v * 10) / 10])),
+        recording: this.rec ? "no navegador (baixa um .zip ao parar)" : null, info: this.info,
+        filter: { ...this.pipeline.state(), use_calibration: this.usarCal },
+      };
+    }
+    mudar(estado, erro = "") { this.estado = estado; this.erro = erro; this.emitir([this.status()]); }
+
+    // operações GATT em série (o Chrome recusa operações simultâneas)
+    op(fn) { const p = this.fila.then(fn, fn); this.fila = p.catch(() => {}); return p; }
+
+    // -------------------------------------------------------- conexão
+    conectar() {
+      if (!this.suportado) {
+        this.mudar("erro", "este navegador não tem Web Bluetooth: use Chrome ou Edge (página em https ou localhost)");
+        return Promise.resolve();
+      }
+      if (this.gatt && this.gatt.connected) return Promise.resolve();
+      // requestDevice precisa ser chamado direto do clique, antes de qualquer await
+      const pedido = navigator.bluetooth.requestDevice({
+        filters: [{ namePrefix: "BIOX" }, { namePrefix: "Biox" }, { services: [SERV_MOVIMENTO] }],
+        optionalServices: [SERV_MOVIMENTO, SERV_CONFIG, "battery_service"],
+      });
+      this.mudar("procurando");
+      return pedido.then((d) => {
+        if (this.dispositivo !== d) {
+          this.dispositivo = d;
+          d.addEventListener("gattserverdisconnected", () => this.aoCair());
+        }
+        return this.abrir();
+      }, (e) => {
+        this.mudar(this.gatt && this.gatt.connected ? "conectado" : "desconectado",
+          e.name === "NotFoundError" ? "" : `${e.name}: ${e.message}`);
+      });
+    }
+
+    async abrir(tentativas = 2) {
+      if (this.abrindo) return;
+      this.abrindo = true;
+      try { await this.abrirTentando(tentativas); } finally { this.abrindo = false; }
+    }
+
+    async abrirTentando(tentativas) {
+      const d = this.dispositivo;
+      for (let i = 1; ; i++) {
+        try {
+          this.mudar("conectando");
+          this.gatt = await d.gatt.connect();
+          const mov = await this.gatt.getPrimaryService(SERV_MOVIMENTO);
+          this.chars = {};
+          for (const f of FLUXOS) {
+            try { this.chars[f.key] = await mov.getCharacteristic(f.uuid); } catch { /* fluxo ausente neste firmware */ }
+          }
+          this.info = await this.lerInfo();
+          this.pipeline.reset(); this.aplicarCal();
+          // o firmware guarda o estado das notificações entre conexões: começa com todas desligadas
+          for (const f of FLUXOS) {
+            const c = this.chars[f.key];
+            if (!c) continue;
+            await this.op(() => c.startNotifications().then(() => c.stopNotifications())).catch(() => {});
+          }
+          this.streams = [];
+          this.mudar("conectado");
+          await this.definirFluxos(PADRAO);
+          return;
+        } catch (e) {
+          if (i >= tentativas) {
+            let msg = `${e.name}: ${e.message}`;
+            if (e.name === "NotFoundError" && /Services/.test(e.message))
+              msg += " — no Linux, a BSN precisa do firmware que responde à troca de MTU (ver README)";
+            this.gatt = null;
+            this.mudar("erro", msg);
+            return;
+          }
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      }
+    }
+
+    async lerInfo() {
+      const info = {};
+      let cfg = null;
+      try { cfg = await this.gatt.getPrimaryService(SERV_CONFIG); } catch { /* sem serviço de configuração */ }
+      for (const c of CONFIG) {
+        try {
+          const v = await this.op(async () => (await cfg.getCharacteristic(c.uuid)).readValue());
+          info[c.key] = { desc: c.desc, hex: hexBytes(v), value: c.dec(v) };
+        } catch (e) { info[c.key] = { desc: c.desc, error: e.message }; }
+      }
+      try {
+        const bat = await this.op(async () => (await (await this.gatt.getPrimaryService("battery_service")).getCharacteristic("battery_level")).readValue());
+        this.bateria = bat.getUint8(0);
+        info.battery = { desc: "Nível de bateria (%)", hex: hexBytes(bat), value: { battery_pct: this.bateria } };
+      } catch (e) { info.battery = { desc: "Nível de bateria (%)", error: e.message }; }
+      return info;
+    }
+
+    async desconectar() {
+      this.desconectando = true;
+      try {
+        for (const k of this.streams) {
+          const c = this.chars[k];
+          if (c) await this.op(() => c.stopNotifications()).catch(() => {});
+        }
+      } finally {
+        this.streams = []; this.taxas = {};
+        this.pararGravacao();
+        if (this.gatt && this.gatt.connected) this.gatt.disconnect();
+        this.gatt = null;
+        this.desconectando = false;
+        this.mudar("desconectado");
+      }
+    }
+
+    aoCair() {
+      if (this.desconectando || this.abrindo || this.estado === "desconectado") return;
+      this.streams = []; this.taxas = {};
+      this.mudar("erro", "conexão perdida — reconectando…");
+      this.abrir(3);
+    }
+
+    async definirFluxos(queridos) {
+      queridos = queridos.filter((k) => DISPONIVEIS.includes(k) && this.chars[k]);
+      if (!this.gatt || !this.gatt.connected) return;
+      for (const f of FLUXOS) {
+        const c = this.chars[f.key];
+        if (!c) continue;
+        const liga = queridos.includes(f.key), estava = this.streams.includes(f.key);
+        if (liga === estava) continue;
+        try {
+          if (liga) {
+            if (!this.manipuladores[f.key]) {
+              this.manipuladores[f.key] = (ev) => this.aoNotificar(f, ev);
+              c.addEventListener("characteristicvaluechanged", this.manipuladores[f.key]);
+            }
+            await this.op(() => c.startNotifications());
+          } else {
+            await this.op(() => c.stopNotifications());
+          }
+        } catch (e) { this.mudar("erro", `fluxo ${f.key}: ${e.message}`); return; }
+      }
+      this.streams = queridos;
+      for (const k of Object.keys(this.taxas)) if (!queridos.includes(k)) delete this.taxas[k];
+      this.emitir([this.status()]);
+    }
+
+    aoNotificar(f, ev) {
+      if (!this.streams.includes(f.key)) return;
+      let v;
+      try { v = f.dec(ev.target.value); } catch { return; } // pacote truncado
+      const tRaw = (performance.timeOrigin + ev.timeStamp) / 1000;
+      const t = this.smooth.suavizar(f.key, tRaw);
+      const itens = [{ type: "s", k: f.key, t, v }];
+      this.registrar(f.key, tRaw, v);
+      let r = null;
+      try { r = this.pipeline.process(f.key, t, v); } catch (e) { console.error("filtro:", e); }
+      if (r) { itens.push({ type: "s", k: r[0], t, v: r[1] }); this.registrar(r[0], t, r[1]); }
+      this.emitir(itens);
+    }
+
+    tique() {
+      if (this.estado !== "conectado") return;
+      const agora = Date.now() / 1000;
+      for (const k of this.streams) this.taxas[k] = this.smooth.taxa(k, agora);
+      this.tiques = (this.tiques || 0) + 1;
+      if (this.tiques % 30 === 0 && this.gatt && this.gatt.connected) {
+        this.op(async () => (await (await this.gatt.getPrimaryService("battery_service")).getCharacteristic("battery_level")).readValue())
+          .then((b) => { this.bateria = b.getUint8(0); }).catch(() => {});
+      }
+      this.emitir([this.status()]);
+    }
+
+    // -------------------------------------------------------- calibração e filtros
+    aplicarCal() {
+      const c = this.usarCal && this.dispositivo ? lerCal()[this.dispositivo.id] : null;
+      this.pipeline.setMount(c ? c.Q : null, c ? c.gyroBias : [0, 0, 0]);
+    }
+    async salvarCal(id, cal) {
+      if (!id) return;
+      const todas = lerCal();
+      if (cal) todas[id] = { ...cal, nome: this.dispositivo ? this.dispositivo.name : undefined }; else delete todas[id];
+      localStorage.setItem(CHAVE_CAL, JSON.stringify(todas));
+      this.aplicarCal();
+    }
+    async configurarFiltro(d) {
+      if ("use_calibration" in d) { this.usarCal = !!d.use_calibration; delete d.use_calibration; this.aplicarCal(); }
+      if (d.reset) { delete d.reset; this.pipeline.reset(); this.aplicarCal(); }
+      this.pipeline.configure(d);
+      this.emitir([this.status()]);
+    }
+
+    // -------------------------------------------------------- gravação (CSV no formato do bsn_stream.py)
+    async gravar(on) {
+      if (on && !this.rec) this.rec = { inicio: carimbo(), arquivos: {} };
+      else if (!on) this.pararGravacao();
+      this.emitir([this.status()]);
+    }
+    registrar(k, t, v) {
+      const r = this.rec;
+      if (!r) return;
+      let a = r.arquivos[k];
+      if (!a) a = r.arquivos[k] = { campos: Object.keys(v), linhas: ["t," + Object.keys(v).join(",")] };
+      a.linhas.push(t.toFixed(4) + "," + a.campos.map((c) => v[c]).join(","));
+    }
+    pararGravacao() {
+      const r = this.rec;
+      this.rec = null;
+      if (!r || !Object.keys(r.arquivos).length) return;
+      const blob = zip(Object.entries(r.arquivos).map(([k, a]) => ({ nome: `${r.inicio}_${k}.csv`, texto: a.linhas.join("\n") + "\n" })));
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = `bsn_${r.inicio}.zip`;
+      document.body.appendChild(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    }
+  }
+
+  raiz.BsnBle = { BleBackend, zip, crc32 };
+})(typeof window !== "undefined" ? window : globalThis);
