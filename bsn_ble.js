@@ -169,7 +169,8 @@
       if (this.gatt && this.gatt.connected) return Promise.resolve();
       // requestDevice precisa ser chamado direto do clique, antes de qualquer await
       const pedido = navigator.bluetooth.requestDevice({
-        filters: [{ namePrefix: "BIOX" }, { namePrefix: "Biox" }, { services: [SERV_MOVIMENTO] }],
+        filters: [{ manufacturerData: [{ companyIdentifier: 0xFFCC }] },   // "CPqD-Box": vale para qualquer nome gravado na pulseira
+                  { namePrefix: "BIOX" }, { namePrefix: "Biox" }, { namePrefix: "BSN" }, { services: [SERV_MOVIMENTO] }],
         optionalServices: [SERV_MOVIMENTO, SERV_CONFIG, "battery_service", SERV_GSF],
       });
       this.mudar("procurando");

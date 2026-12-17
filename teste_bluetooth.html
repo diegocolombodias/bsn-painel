@@ -108,7 +108,8 @@ async function conectar() {
   try {
     const opcoes = $("todos").checked
       ? { acceptAllDevices: true, optionalServices: [SERV_MOVIMENTO, SERV_CONFIG, "battery_service"] }
-      : { filters: [{ namePrefix: "BIOX" }, { namePrefix: "Biox" }, { services: [SERV_MOVIMENTO] }],
+      : { filters: [{ manufacturerData: [{ companyIdentifier: 0xFFCC }] },   // "CPqD-Box": vale para qualquer nome gravado na pulseira
+                  { namePrefix: "BIOX" }, { namePrefix: "Biox" }, { namePrefix: "BSN" }, { services: [SERV_MOVIMENTO] }],
           optionalServices: [SERV_MOVIMENTO, SERV_CONFIG, "battery_service"] };
     log("abrindo a janela de escolha do dispositivo...");
     dispositivo = await navigator.bluetooth.requestDevice(opcoes);
