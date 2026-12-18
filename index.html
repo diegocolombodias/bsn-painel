@@ -170,6 +170,14 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 <div class="note" id="aviso" hidden style="margin:10px 20px 0;padding:10px 14px;border:1px solid var(--border);border-radius:8px;background:var(--surface-1);color:var(--text-primary)"></div>
 
 <div class="filters" id="filters">
+  <span id="modoBox" hidden style="display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <label class="muted">Modo
+      <select id="modo" title="Rastreamento: só ângulos, acelerômetro e giroscópio, em taxa menor, para usar várias pulseiras ao mesmo tempo">
+        <option value="completo">completo</option><option value="rastreamento">rastreamento</option></select></label>
+    <label class="muted" id="divBox">Taxa
+      <select id="div"><option value="1">52 Hz</option><option value="2">26 Hz</option><option value="3">17 Hz</option><option value="4">13 Hz</option></select></label>
+    <span class="muted" id="modoInfo" aria-live="polite"></span>
+  </span>
   <span class="muted">Fluxos:</span>
   <span id="streamChecks"></span>
   <span class="spacer"></span>
@@ -186,7 +194,7 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
     <h2>Orientação 3D</h2>
     <div class="sub">Setas = eixos do sensor (X, Y, Z); grade = plano da mesa. Use "de frente" ou "de lado" para conferir o nível.</div>
     <div class="tools">
-      <label>Fonte <select id="oriSrc"><option value="rotmat">matriz (52 Hz)</option><option value="quat">quatérnio (10 Hz)</option></select></label>
+      <label>Fonte <select id="oriSrc"><option value="rotmat">matriz</option><option value="quat">quatérnio (10 Hz)</option></select></label>
       <label><input type="checkbox" id="oriT"> transpor</label>
       <label>Vista <select id="view3"><option value="persp">perspectiva</option><option value="front">de frente</option>
         <option value="side">de lado</option><option value="top">de cima</option></select></label>
@@ -774,7 +782,7 @@ const streamOn = (k) => (status.streams || []).includes(k);
 const stillBuf = { g: [], w: [] };
 function stillState() {
   const now = latestT, g = stillBuf.g.filter((x) => now - x.t < 2), w = stillBuf.w.filter((x) => now - x.t < 2);
-  if (g.length < 20 || w.length < 8) return { ok: false, why: "sem dados (ative gravidade e raw)" };
+  if (g.length < 20 || w.length < 8) return { ok: false, why: streamOn("raw") ? "sem dados suficientes" : "sem dados (ative gravidade e raw)" };
   const m = norm3([0, 1, 2].map((i) => g.reduce((a, x) => a + x.u[i], 0) / g.length));
   const dev = Math.max(...g.map((x) => deg(Math.acos(Math.min(1, x.u[0] * m[0] + x.u[1] * m[1] + x.u[2] * m[2])))));
   const wmax = Math.max(...w.map((x) => x.w)), wmean = w.reduce((a, x) => a + x.w, 0) / w.length;
@@ -790,7 +798,12 @@ function meanUp(sec = 1.5) {
   return norm3([0, 1, 2].map((i) => g.reduce((a, x) => a + x.u[i], 0) / g.length));
 }
 function calMsg(t) { $("calMsg").textContent = t; }
+let voltarRastreio = false;   // a calibração usa o modo completo (mais amostras) e depois volta
 async function ensureCalStreams() {
+  if (status.modo === "rastreamento") {
+    voltarRastreio = true;
+    await post("/api/modo", { modo: "completo", salvar: false }); await sleep(2500);
+  }
   const need = ["gravity", "raw", "heading"].filter((k) => !streamOn(k));
   if (need.length) { await post("/api/streams", { streams: [...new Set([...(status.streams || []), ...need])] }); await sleep(2500); }
 }
@@ -824,9 +837,12 @@ async function saveCal() {
   if (!status.mac) return;
   await post("/api/calibration", { mac: status.mac, cal });
 }
+let calOcupada = false;
 function setCalBusy(busy) {
+  calOcupada = busy;
   $("cal1").disabled = $("cal2").disabled = $("calClear").disabled = busy;
   $("calCancel").hidden = !busy;
+  if (!busy && voltarRastreio) { voltarRastreio = false; post("/api/modo", { modo: "rastreamento", salvar: false }); }
 }
 async function runCal1() {
   calCancel = false; setCalBusy(true);
@@ -882,7 +898,7 @@ function renderCal() {
   $("cWhen").textContent = cal ? `${cal.method} · ${new Date(cal.date).toLocaleString("pt-BR")}` : "nenhuma";
   $("roNote").textContent = calOn() ? "Ângulos corrigidos pela calibração de nivelamento." : "Ângulos do sensor, sem calibração.";
   $("eulerSub").textContent = sigF() ? "Filtrado (Kalman) a partir da matriz corrigida pela calibração; yaw no card Filtros"
-    : calOn() && streamOn("rotmat") ? "Bruto, da matriz de rotação corrigida pela calibração; yaw no card Filtros" : "Fluxo euler do DMP, sem correção; yaw no card Filtros";
+    : calOn() ? `Bruto, ${streamOn("rotmat") ? "da matriz de rotação" : "dos ângulos da pulseira"}, com a calibração; yaw no card Filtros` : "Fluxo euler do DMP, sem correção; yaw no card Filtros";
   const sti = stillState(), pill = $("stillPill");
   const [ico, col, lbl] = sti.ok ? ["●", "--good", "parado"] : sti.why.startsWith("sem") ? ["○", "--text-secondary", sti.why] : ["◌", "--warning", sti.why];
   pill.querySelector(".ico").textContent = ico; pill.querySelector(".ico").style.color = `var(${col})`; pill.querySelector(".lbl").textContent = lbl;
@@ -927,8 +943,20 @@ function onSample(k, t, v) {
   latestT = Math.max(latestT, t);
   const Q = calQ();
   if (k === "euler") {
-    if (!sigF() && !(calOn() && streamOn("rotmat"))) charts.euler.push(t, [v.roll_deg, v.pitch_deg]);
+    if (!sigF() && !calOn()) charts.euler.push(t, [v.roll_deg, v.pitch_deg]);
     spinFeed("euler", v.yaw_deg, t);
+    // modo rastreamento: o que a pulseira deixa de mandar sai dos próprios ângulos
+    const M = matFromEuler(v.roll_deg, v.pitch_deg, v.yaw_deg);
+    if (!streamOn("rotmat")) {
+      if (!streamOn("quat") || $("oriSrc").value !== "quat") R = M;
+      usarMatriz(M, t);
+    }
+    if (!streamOn("heading")) spinFeed("heading", -v.yaw_deg, t);
+    if (!streamOn("gravity")) {
+      charts.grav.push(t, mulv(Q, M[2].map((x) => x * 9.80665)));
+      stillBuf.g.push({ t, u: M[2] });
+      if (stillBuf.g.length > 400) stillBuf.g.splice(0, 100);
+    }
   } else if (k === "raw") {
     const al = parseFloat($("accLsb").value) || 1024, gl = parseFloat($("gyroLsb").value) || 32, b = gyroBias();
     const w = mulv(Q, [(v.gx - b[0]) / gl, (v.gy - b[1]) / gl, (v.gz - b[2]) / gl]);
@@ -956,10 +984,7 @@ function onSample(k, t, v) {
   } else if (k === "rotmat") {
     const M = matFromRot(v);
     if ($("oriSrc").value === "rotmat") R = M;
-    const e = eulerFromM(matmul($("oriT").checked ? transpose(M) : M, transpose(Q)));
-    lastRawEuler = e;
-    if (!sigF() && calOn()) charts.euler.push(t, [e.roll, e.pitch]);
-    noiseBuf.raw.push([t, e.roll, e.pitch]);
+    usarMatriz($("oriT").checked ? transpose(M) : M, t);
   } else if (k === "euler_f") {
     if (sigF()) charts.euler.push(t, [v.roll_deg, v.pitch_deg]);
     if (lastRawEuler) charts.yaw.push(t, [lastRawEuler.yaw, v.yaw_deg]);
@@ -977,6 +1002,18 @@ function onSample(k, t, v) {
   }
 }
 let lastRawEuler = null;
+// ângulos sem filtro, corrigidos pela calibração, de uma matriz recebida ou montada com os ângulos
+function usarMatriz(M, t) {
+  const e = lastRawEuler = eulerFromM(matmul(M, transpose(calQ())));
+  if (!sigF() && calOn()) charts.euler.push(t, [e.roll, e.pitch]);
+  noiseBuf.raw.push([t, e.roll, e.pitch]);
+}
+// rumo do mostrador: o heading recebido ou, sem ele, o yaw (mesma origem, sentido oposto)
+function rumo() {
+  if (streamOn("heading")) return last.heading?.v.heading_deg;
+  const y = last.euler?.v.yaw_deg;
+  return y == null ? undefined : ((-y % 360) + 360) % 360;
+}
 const noiseBuf = { raw: [], f: [] };
 
 // ------------------------------------------------------------------ filter card
@@ -1068,6 +1105,8 @@ function onStatus(s) {
     const el = document.getElementById(`hz-${k}`);
     if (el) el.textContent = s.streams.includes(k) ? `${fmt(s.rates[k] || 0, 1)} Hz` : "";
   }
+  for (const k of s.available || []) if (last[k] && !s.streams.includes(k)) delete last[k];   // não mostra valor parado
+  renderModo(s);
   renderInfo(s.info || {});
   renderFilter(s.filter);
   renderGsf();
@@ -1075,6 +1114,25 @@ function onStatus(s) {
   if (s.demo) $("demoCena").textContent = { parada: "agora: parada na mesa", livre: "agora: movimento livre",
     giro: "agora: girando 3 voltas (use o Teste de giro: Iniciar antes, Parar depois)" }[s.cena] || "";
 }
+function renderModo(s) {
+  $("modoBox").hidden = !s.modo;                // só na conexão direta pelo navegador
+  if (!s.modo) return;
+  const rastreio = s.modo === "rastreamento", con = s.state === "conectado";
+  if (document.activeElement !== $("modo")) $("modo").value = s.modo;
+  if (document.activeElement !== $("div")) $("div").value = String(s.div);
+  $("divBox").hidden = !rastreio;
+  $("modo").disabled = $("div").disabled = calOcupada;
+  const p = s.perda, total = p ? p.recebidos + p.perdidos : 0;
+  $("modoInfo").textContent = !rastreio || !con ? "" :
+    !s.taxa_envio ? "este firmware não muda a taxa: ângulos a 52 Hz e raw a 10 Hz" :
+    s.pacote ? `pacote único${total ? ` · perda ${fmt(100 * p.perdidos / total, 1)}%` : ""}` : "ângulos na taxa escolhida; raw a 10 Hz";
+  $("modoInfo").title = rastreio ? "Matriz, gravidade e heading da tela são calculados a partir dos ângulos" : "";
+}
+function mudarModo() {
+  Promise.resolve(post("/api/modo", { modo: $("modo").value, div: Number($("div").value), salvar: !EMBUTIDO }))
+    .catch((e) => { $("modoInfo").textContent = `não mudou: ${e.message}`; });
+}
+$("modo").onchange = $("div").onchange = (ev) => { ev.target.blur(); mudarModo(); };
 function buildChecks() {
   const box = $("streamChecks");
   box.replaceChildren(...(status.available || []).map((k) => {
@@ -1116,7 +1174,7 @@ function renderValues() {
   $("roYaw").textContent = e ? `${fmt(e.yaw, 1)}°` : "—";
   renderCal();
   renderNoise();
-  const h = last.heading?.v.heading_deg;
+  const h = rumo();
   $("dialVal").textContent = h == null ? "—" : `${fmt(h, 1)}°`;
   const r = last.raw?.v, al = parseFloat($("accLsb").value) || 1024;
   $("accNorm").textContent = r ? `· |a| = ${fmt(Math.hypot(r.ax, r.ay, r.az) / al, 3)} g` : "";
@@ -1256,6 +1314,8 @@ window.bsnPainel = {
   gravarNomePulseira: (nome) => backend ? backend.post("/api/device_name", { nome }) : Promise.reject(new Error("sem conexão")),
   zip: (arquivos) => BsnBle.zip(arquivos),
   desconectar: () => post("/api/disconnect", {}),
+  // multi.html muda o modo de todas; quem guarda a preferência é ela
+  modo: (modo, div) => calOcupada ? Promise.reject(new Error("calibração em andamento")) : post("/api/modo", { modo, div, salvar: false }),
 };
 
 function frame() {
@@ -1263,7 +1323,7 @@ function frame() {
   if (window.frameElement && window.frameElement.hidden) { requestAnimationFrame(frame); return; }
   const now = paused ? pauseNow : latestT;
   for (const c of Object.values(charts)) c.draw(now);
-  draw3D(); drawDial(last.heading?.v.heading_deg); drawLevel();
+  draw3D(); drawDial(rumo()); drawLevel();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

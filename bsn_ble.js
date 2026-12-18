@@ -7,6 +7,8 @@
   const SERV_CONFIG = u("0300"), SERV_MOVIMENTO = u("0400");
   // fator do giroscópio (só no firmware _gsf; ver embarcado/bsn_gyro_sf.h)
   const SERV_GSF = u("0600"), CHAR_GSF = u("0601"), GSF_MIN = 8000, GSF_MAX = 13000;
+  // no mesmo serviço: divisor de envio (firmware _taxa) e pacote único (firmware _pacote)
+  const CHAR_TAXA = u("0602"), CHAR_PACOTE = u("0603"), DIV_MAX = 25;
 
   // ------------------------------------------------------------ decodificadores (little-endian)
   const i32 = (d, o) => d.getInt32(o, true), i16 = (d, o) => d.getInt16(o, true), u16 = (d, o) => d.getUint16(o, true);
@@ -23,11 +25,28 @@
     { key: "heading", uuid: u("0405"), dec: (d) => ({ heading_deg: i32(d, 0) / 65536 }) },
     { key: "gravity", uuid: u("0406"), dec: (d) => ({ gx_ms2: f32(d, 0), gy_ms2: f32(d, 4), gz_ms2: f32(d, 8) }) },
     { key: "steps", uuid: u("0407"), dec: (d) => ({ n_steps: u16(d, 0), feature1: hex8(u32(d, 2)), feature2: hex8(u32(d, 6)) }), oculto: true },
+    // Pacote único: uma notificação de 20 bytes com contador de ciclos do sensor (50 Hz), ângulos
+    // (0,01°), acelerômetro (6Q10) e giroscópio (11Q5). Vira as amostras "euler" e "raw" do painel.
+    { key: "pacote", uuid: CHAR_PACOTE, dec: (d) => ({ n: u16(d, 0),
+      euler: { roll_deg: i16(d, 2) / 100, pitch_deg: i16(d, 4) / 100, yaw_deg: i16(d, 6) / 100, n: u16(d, 0) },
+      raw: { ax: i16(d, 8), ay: i16(d, 10), az: i16(d, 12), gx: i16(d, 14), gy: i16(d, 16), gz: i16(d, 18), n: u16(d, 0) } }), oculto: true },
   ];
   const DISPONIVEIS = ["quat", "raw", "euler", "rotmat", "heading", "gravity"];
   const PADRAO = ["raw", "euler", "rotmat", "heading", "gravity"];
+  // Modo rastreamento: só ângulos e acelerômetro/giroscópio, a ~52/divisor Hz, para caber várias
+  // pulseiras no mesmo adaptador. A preferência fica no navegador e vale para as próximas conexões.
+  const FLUXOS_DO_MODO = { completo: PADRAO, rastreamento: ["raw", "euler"] };
+  const DIV_RASTREIO = 2, CHAVE_MODO = "bsn_modo";
+  const divValido = (n) => Number.isInteger(n) && n >= 1 && n <= DIV_MAX;
+  const lerModo = () => {
+    let m = {};
+    try { m = JSON.parse(localStorage.getItem(CHAVE_MODO)) || {}; } catch { /* sem preferência guardada */ }
+    return { modo: m.modo in FLUXOS_DO_MODO ? m.modo : "completo", div: divValido(m.div) ? m.div : DIV_RASTREIO };
+  };
+  const salvarModo = (modo, div) => localStorage.setItem(CHAVE_MODO, JSON.stringify({ modo, div }));
   const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
   const SEM_DADOS_MS = 8000;      // conectada e sem nenhuma amostra por este tempo: reinicia a conexão
+  const SEM_PACOTE_MS = 3000;     // pacote único ligado e mudo: pega a característica de novo, uma vez
   const PAUSA_REBOOT_MS = 2000;   // o firmware reinicia a cada desconexão: espera antes da 1ª tentativa
 
   const CONFIG = [
@@ -93,6 +112,9 @@
       this.pipeline = new BsnFiltros.MotionPipeline();
       this.usarCal = true; this.rec = null; this.fila = Promise.resolve();
       this.desconectando = false; this.reconectando = false;
+      Object.assign(this, lerModo());    // modo ("completo" | "rastreamento") e div (só no rastreamento)
+      this.taxaEnvio = null; this.charTaxa = null; this.perda = null; this.trocaDeModo = 0;
+      this.ligados = new Set();          // características com notificação ligada ("pacote" no lugar de raw e euler)
       this.comOuvinte = new WeakSet();   // características que já têm o ouvinte de notificação
       setInterval(() => this.tique(), 1000);
     }
@@ -108,6 +130,7 @@
         case "/api/calibration": return this.salvarCal(corpo.mac, corpo.cal);
         case "/api/filter": return this.configurarFiltro({ ...corpo });
         case "/api/gyro_sf": return this.gravarGsf(corpo.value);
+        case "/api/modo": return this.definirModo(corpo.modo, corpo.div, corpo.salvar !== false);
         case "/api/rename": return Promise.resolve(this.renomear(corpo.nome));
         case "/api/device_name": return this.gravarNomePulseira(corpo.nome);
         default: return Promise.resolve();
@@ -156,6 +179,8 @@
         recording: this.rec ? "no navegador (baixa um .zip ao parar)" : null, info: this.info,
         filter: { ...this.pipeline.state(), use_calibration: this.usarCal },
         gyro_sf: this.gsf || null,
+        modo: this.modo, div: this.div, taxa_envio: this.taxaEnvio, pacote: this.ligados.has("pacote"),
+        perda: this.perda ? { recebidos: this.perda.recebidos, perdidos: this.perda.perdidos } : null,
       };
     }
     mudar(estado, erro = "") { this.estado = estado; this.erro = erro; this.emitir([this.status()]); }
@@ -189,13 +214,17 @@
       });
     }
 
-    async abrir(tentativas = 2, fluxos = PADRAO) {
+    get aberta() { return !!(this.gatt && this.gatt.connected); }
+
+    // fluxos null: os do modo atual. trocaPedida: contador de trocas de modo quando fluxos foi escolhido;
+    // se o modo mudou desde então, valem os fluxos do modo novo.
+    async abrir(tentativas = 2, fluxos = null, trocaPedida = this.trocaDeModo) {
       if (this.abrindo) return;
       this.abrindo = true;
-      try { await this.abrirTentando(tentativas, fluxos); } finally { this.abrindo = false; }
+      try { await this.abrirTentando(tentativas, fluxos, trocaPedida); } finally { this.abrindo = false; }
     }
 
-    async abrirTentando(tentativas, fluxos) {
+    async abrirTentando(tentativas, fluxos, trocaPedida) {
       const d = this.dispositivo;
       for (let i = 1; ; i++) {
         try {
@@ -207,19 +236,23 @@
             try { this.chars[f.key] = await mov.getCharacteristic(f.uuid); } catch { /* fluxo ausente neste firmware */ }
           }
           this.info = await this.lerInfo();
-          this.gsf = await this.lerGsf();
+          await this.lerServicoBsn();
           if (!this.gsf) this.tentarGsfDepois();
           this.pipeline.reset(); this.aplicarCal();
           // o firmware guarda o estado das notificações entre conexões: começa com todas desligadas
           for (const f of FLUXOS) {
             const c = this.chars[f.key];
-            if (!c) continue;
+            if (!c || f.key === "pacote") continue;
             await this.op(() => c.startNotifications().then(() => c.stopNotifications())).catch(() => {});
           }
-          this.streams = [];
+          this.streams = []; this.ligados.clear(); this.pacoteRefeito = false;
           this.conectadoEm = Date.now(); this.ultimaAmostra = 0;
           this.mudar("conectado");
-          await this.definirFluxos(fluxos);
+          for (let troca; troca !== this.trocaDeModo;) {            // de novo, se o modo mudar no meio
+            troca = this.trocaDeModo;
+            await this.ajustarTaxa();
+            await this.definirFluxos(fluxos && troca === trocaPedida ? fluxos : FLUXOS_DO_MODO[this.modo]);
+          }
           return;
         } catch (e) {
           if (i >= tentativas) {
@@ -246,6 +279,50 @@
       } catch { return null; }                 /* firmware sem o serviço */
     }
 
+    // Serviço e40f0600: fator do giroscópio, divisor de envio e pacote único (o que o firmware tiver)
+    async lerServicoBsn() {
+      this.gsf = await this.lerGsf();
+      this.taxaEnvio = null; this.charTaxa = null; delete this.chars.pacote;
+      if (!this.gsf) return;
+      try {
+        const s = await this.gatt.getPrimaryService(SERV_GSF);
+        this.charTaxa = await s.getCharacteristic(CHAR_TAXA);
+        this.taxaEnvio = await this.lerDivisor();
+        this.chars.pacote = await s.getCharacteristic(CHAR_PACOTE);
+      } catch { /* firmware sem divisor ou sem pacote único */ }
+    }
+    async lerDivisor() {
+      const v = await this.op(() => this.charTaxa.readValue());
+      return { stored: v.getUint8(0) || null, active: v.getUint8(1) };
+    }
+    async gravarDivisor(n) {
+      await this.op(() => this.charTaxa.writeValueWithResponse(new Uint8Array([n])));
+      return this.lerDivisor();
+    }
+
+    // -------------------------------------------------------- modo completo / rastreamento
+    async definirModo(modo, div = this.div, salvar = true) {
+      div = Number(div);
+      if (!(modo in FLUXOS_DO_MODO) || !divValido(div)) throw new Error("modo ou divisor inválido");
+      this.modo = modo; this.div = div;
+      if (salvar) salvarModo(modo, div);
+      // durante uma (re)conexão não mexe na pulseira: abrirTentando percebe a troca e aplica o modo novo
+      this.trocaDeModo = (this.trocaDeModo || 0) + 1;
+      if (this.estado === "conectado" && this.aberta && !this.abrindo) {
+        await this.ajustarTaxa();
+        await this.definirFluxos(FLUXOS_DO_MODO[modo]);
+      }
+      this.emitir([this.status()]);
+    }
+    // Deixa na pulseira o divisor do modo. Ele fica na flash, então só grava quando muda.
+    async ajustarTaxa() {
+      const alvo = this.modo === "rastreamento" ? this.div : 1;
+      if (!this.taxaEnvio || this.taxaEnvio.active === alvo) return;
+      try { this.taxaEnvio = await this.gravarDivisor(alvo); }
+      catch (e) { console.error("divisor de envio:", e); }        // segue na taxa que estava
+      if (this.perda) this.perda = { recebidos: 0, perdidos: 0, n: null };
+    }
+
     // A pulseira manda "Service Changed" a cada conexão e o Linux relê os serviços logo depois de
     // conectar; nesse intervalo o serviço do fator pode sumir por um instante. Tenta de novo, sem
     // atrasar a conexão.
@@ -253,9 +330,12 @@
       const gatt = this.gatt;
       setTimeout(async () => {
         if (this.gsf || !this.gatt || this.gatt !== gatt || !gatt.connected) return;
-        this.gsf = await this.lerGsf();
-        if (this.gsf) this.emitir([this.status()]);
-        else if (tentativa < 4) this.tentarGsfDepois(tentativa + 1);
+        await this.lerServicoBsn();
+        if (this.gsf) {
+          await this.ajustarTaxa();
+          if (this.chars.pacote) await this.definirFluxos(this.streams);   // troca raw + euler pelo pacote, se for o caso
+          this.emitir([this.status()]);
+        } else if (tentativa < 4) this.tentarGsfDepois(tentativa + 1);
       }, 1500 * tentativa);
     }
 
@@ -293,12 +373,12 @@
     async desconectar() {
       this.desconectando = true;
       try {
-        for (const k of this.streams) {
+        for (const k of this.ligados) {
           const c = this.chars[k];
           if (c) await this.op(() => c.stopNotifications()).catch(() => {});
         }
       } finally {
-        this.streams = []; this.taxas = {};
+        this.streams = []; this.taxas = {}; this.ligados.clear(); this.perda = null;
         this.pararGravacao();
         if (this.gatt && this.gatt.connected) this.gatt.disconnect();
         this.gatt = null;
@@ -312,13 +392,13 @@
     // e religa os mesmos fluxos que estavam ativos.
     aoCair() {
       if (this.desconectando || this.abrindo || this.estado === "desconectado" || this.reconectando) return;
-      const fluxos = this.streams.length ? this.streams.slice() : PADRAO;
-      this.streams = []; this.taxas = {};
+      const fluxos = this.streams.length ? this.streams.slice() : null;
+      this.streams = []; this.taxas = {}; this.ligados.clear(); this.perda = null;
       this.reconectar(fluxos);
     }
 
     async reconectar(fluxos) {
-      const d = this.dispositivo;
+      const d = this.dispositivo, troca = this.trocaDeModo;
       const parar = () => this.dispositivo !== d || this.desconectando || this.estado === "desconectado";
       const ok = () => this.estado === "conectado" && this.gatt && this.gatt.connected;
       this.reconectando = true;
@@ -336,7 +416,7 @@
             await esperar(viu ? 300 : 1000);
           }
           this.mudar("erro", `conexão perdida — reconectando (tentativa ${n})…`);
-          await this.abrir(1, fluxos);
+          await this.abrir(1, fluxos, troca);
           if (ok() || this.estado === "desconectado") return;
         }
       } finally { this.reconectando = false; }
@@ -355,43 +435,74 @@
       } finally { ctrl.abort(); }
     }
 
+    // liga ou desliga a notificação de uma característica
+    async notificar(f, liga) {
+      const c = this.chars[f.key];
+      if (!liga) { await this.op(() => c.stopNotifications()); return; }
+      // a cada reconexão o Chrome entrega objetos novos: o ouvinte vai em cada objeto, uma vez só
+      if (!this.comOuvinte.has(c)) {
+        this.comOuvinte.add(c);
+        c.addEventListener("characteristicvaluechanged", (ev) => this.aoNotificar(f, ev));
+      }
+      await this.op(() => c.startNotifications());
+    }
+
+    // queridos: fluxos do painel. No modo rastreamento, raw e euler vêm no pacote único, se houver.
     async definirFluxos(queridos) {
       queridos = queridos.filter((k) => DISPONIVEIS.includes(k) && this.chars[k]);
-      if (!this.gatt || !this.gatt.connected) return;
-      for (const f of FLUXOS) {
-        const c = this.chars[f.key];
-        if (!c) continue;
-        const liga = queridos.includes(f.key), estava = this.streams.includes(f.key);
-        if (liga === estava) continue;
-        try {
-          if (liga) {
-            // a cada reconexão o Chrome entrega objetos novos: o ouvinte vai em cada objeto, uma vez só
-            if (!this.comOuvinte.has(c)) {
-              this.comOuvinte.add(c);
-              c.addEventListener("characteristicvaluechanged", (ev) => this.aoNotificar(f, ev));
-            }
-            await this.op(() => c.startNotifications());
-          } else {
-            await this.op(() => c.stopNotifications());
-          }
-        } catch (e) { this.mudar("erro", `fluxo ${f.key}: ${e.message}`); return; }
+      if (!this.aberta) return;
+      const fisicos = new Set(queridos);
+      if (this.modo === "rastreamento" && this.chars.pacote && (fisicos.has("raw") || fisicos.has("euler"))) {
+        fisicos.delete("raw"); fisicos.delete("euler"); fisicos.add("pacote");
       }
       this.streams = queridos;
+      // liga antes de desligar: com nenhum fluxo ativo, o firmware desliga o sensor e recomeça do zero
+      for (const liga of [true, false]) {
+        for (const f of FLUXOS) {
+          if (!this.chars[f.key] || fisicos.has(f.key) !== liga || this.ligados.has(f.key) === liga) continue;
+          if (liga && f.key === "pacote") this.perda = { recebidos: 0, perdidos: 0, n: null };
+          if (liga) this.ligados.add(f.key);
+          try { await this.notificar(f, liga); }
+          catch (e) {
+            if (liga) this.ligados.delete(f.key);
+            this.mudar("erro", `fluxo ${f.key}: ${e.message}`); return;
+          }
+          if (!liga) this.ligados.delete(f.key);
+        }
+      }
+      if (!this.ligados.has("pacote")) this.perda = null;
       for (const k of Object.keys(this.taxas)) if (!queridos.includes(k)) delete this.taxas[k];
       this.emitir([this.status()]);
     }
 
     aoNotificar(f, ev) {
-      if (!this.streams.includes(f.key)) return;
-      this.ultimaAmostra = Date.now();
+      if (!this.ligados.has(f.key)) return;
       let v;
       try { v = f.dec(ev.target.value); } catch { return; } // pacote truncado
+      this.ultimaAmostra = Date.now();
       const tRaw = (performance.timeOrigin + ev.timeStamp) / 1000;
-      const t = this.smooth.suavizar(f.key, tRaw);
-      const itens = [{ type: "s", k: f.key, t, v }];
-      this.registrar(f.key, tRaw, v);
+      if (f.key === "pacote") {
+        this.contarPerda(v.n);
+        this.amostra("raw", tRaw, v.raw);
+        this.amostra("euler", tRaw, v.euler);
+      } else if (!(this.ligados.has("pacote") && (f.key === "raw" || f.key === "euler"))) {
+        this.amostra(f.key, tRaw, v);                       // senão é sobra da troca para o pacote
+      }
+    }
+    // O contador do pacote anda 1 por ciclo do sensor; entre dois envios seguidos ele anda o divisor.
+    contarPerda(n) {
+      const p = this.perda, div = this.taxaEnvio ? this.taxaEnvio.active : 1;
+      if (!p) return;
+      if (p.n != null) p.perdidos += Math.max(0, Math.round(((n - p.n) & 0xffff) / div) - 1);
+      p.recebidos++; p.n = n;
+    }
+    amostra(k, tRaw, v) {
+      if (!this.streams.includes(k)) return;
+      const t = this.smooth.suavizar(k, tRaw);
+      const itens = [{ type: "s", k, t, v }];
+      this.registrar(k, tRaw, v);
       let r = null;
-      try { r = this.pipeline.process(f.key, t, v); } catch (e) { console.error("filtro:", e); }
+      try { r = this.pipeline.process(k, t, v); } catch (e) { console.error("filtro:", e); }
       if (r) { itens.push({ type: "s", k: r[0], t, v: r[1] }); this.registrar(r[0], t, r[1]); }
       this.emitir(itens);
     }
@@ -415,9 +526,20 @@
     vigiarDados() {
       if (!this.streams.length || this.abrindo || this.reconectando || this.desconectando) return;
       if (!this.gatt || !this.gatt.connected) return;
-      if (Date.now() - Math.max(this.ultimaAmostra || 0, this.conectadoEm || 0) < SEM_DADOS_MS) return;
+      const mudo = Date.now() - Math.max(this.ultimaAmostra || 0, this.conectadoEm || 0);
+      if (this.ligados.has("pacote") && !this.pacoteRefeito && mudo >= SEM_PACOTE_MS) { this.refazerPacote(); return; }
+      if (mudo < SEM_DADOS_MS) return;
       this.mudar("erro", "a pulseira parou de mandar dados — reiniciando a conexão…");
       this.gatt.disconnect();                  // dispara gattserverdisconnected → aoCair → reconectar
+    }
+
+    // O Linux relê os serviços logo depois de conectar (ver tentarGsfDepois) e pode trocar o objeto do
+    // pacote único com a notificação já ligada: pega a característica nova e liga outra vez.
+    async refazerPacote() {
+      this.pacoteRefeito = true;
+      this.ligados.delete("pacote");
+      await this.lerServicoBsn();
+      await this.definirFluxos(this.streams);
     }
 
     // -------------------------------------------------------- calibração e filtros
@@ -469,5 +591,5 @@
     }
   }
 
-  raiz.BsnBle = { BleBackend, zip, crc32, FLUXOS, CONFIG, DISPONIVEIS, PADRAO };
+  raiz.BsnBle = { BleBackend, zip, crc32, FLUXOS, CONFIG, DISPONIVEIS, PADRAO, lerModo, salvarModo };
 })(typeof window !== "undefined" ? window : globalThis);

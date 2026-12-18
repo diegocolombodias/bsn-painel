@@ -5,11 +5,11 @@
 // (razão ~0,936 sem correção), para que o teste de giro e o modo de manutenção possam ser vistos.
 "use strict";
 (function (raiz) {
-  const { BleBackend, FLUXOS, CONFIG, DISPONIVEIS, PADRAO } = raiz.BsnBle;
+  const { BleBackend, FLUXOS, CONFIG, DISPONIVEIS } = raiz.BsnBle;
   const RAD = Math.PI / 180, G = 9.80665;
   const NOME = "BSN-DEMO (virtual)";
   const ESCALA_UNIDADE = 0.9355;               // escala "de fábrica" da pulseira virtual (como a BIOX8)
-  const TAXA = { euler: 52, rotmat: 52, heading: 52, gravity: 52, raw: 10.6, quat: 10.6 };
+  const TAXA = { euler: 52, rotmat: 52, heading: 52, gravity: 52, raw: 10.6, quat: 10.6, pacote: 52 };
   const CAL_S = 30;                            // o firmware real espera 30 s com o LED branco
 
   // ---------------------------------------------------------------- codificadores (inversos de FLUXOS)
@@ -24,6 +24,11 @@
     euler: (s) => { const d = dv(12); [s.roll, s.pitch, s.yaw].forEach((x, i) => d.setInt32(4 * i, Math.round(x * 65536), true)); return d; },
     rotmat: (s) => { const d = dv(18); s.R.flat().forEach((x, i) => d.setInt16(2 * i, clamp16(x * 16384), true)); return d; },
     heading: (s) => { const d = dv(4); d.setInt32(0, Math.round(s.heading * 65536), true); return d; },
+    pacote: (s) => {
+      const d = dv(20); d.setUint16(0, s.n & 0xffff, true);
+      [s.roll * 100, s.pitch * 100, s.yaw * 100, ...s.acc.map((x) => x * 1024), ...s.gyro.map((x) => x * 32)]
+        .forEach((x, i) => d.setInt16(2 + 2 * i, clamp16(x), true)); return d;
+    },
     gravity: (s) => { const d = dv(12); s.grav.forEach((x, i) => d.setFloat32(4 * i, x, true)); return d; },
   };
 
@@ -53,7 +58,7 @@
       super();
       this.cena = "parada"; this.cenaT0 = 0; this.timer = null;
       this.gsfGravado = null; this.gsfEmUso = 10000;      // pulseira virtual "nova": sem fator gravado
-      this.bateria = 87;
+      this.bateria = 87; this.divisor = 1;
     }
     get suportado() { return true; }
     status() { return { ...super.status(), demo: true, cena: this.cena }; }
@@ -76,26 +81,25 @@
       this.info = this.infoFalsa();
       this.gsf = { stored: this.gsfGravado, active: this.gsfEmUso };
       this.pipeline.reset(); this.aplicarCal();
-      this.chars = Object.fromEntries(DISPONIVEIS.map((k) => [k, true]));
-      this.streams = [];
+      this.chars = Object.fromEntries([...DISPONIVEIS, "pacote"].map((k) => [k, true]));
+      this.taxaEnvio = { stored: this.divisor, active: this.divisor };
+      this.streams = []; this.ligados.clear(); this.smooth = new raiz.BsnFiltros.TimeSmoother();
       this.t0 = performance.now(); this.tSim = 0; this.yawVerdade = 0; this.yawMedido = 0; this.Rant = null;
       this.mudarCena("parada", true);                     // o firmware calibra parado nos primeiros 30 s
       this.mudar("conectado");
-      await this.definirFluxos(PADRAO);
+      await this.definirModo(this.modo, this.div, false);      // taxa e fluxos do modo
       this.timer = setInterval(() => this.gerar(), 20);
     }
     async desconectar() {
       clearInterval(this.timer); this.timer = null;
-      this.streams = []; this.taxas = {};
+      this.streams = []; this.taxas = {}; this.ligados.clear(); this.perda = null;
       this.pararGravacao();
       if (this.gsfGravado) this.gsfEmUso = this.gsfGravado;  // como no firmware: vale na próxima conexão
       this.mudar("desconectado");
     }
-    async definirFluxos(queridos) {
-      this.streams = queridos.filter((k) => DISPONIVEIS.includes(k));
-      for (const k of Object.keys(this.taxas)) if (!this.streams.includes(k)) delete this.taxas[k];
-      this.emitir([this.status()]);
-    }
+    get aberta() { return this.estado === "conectado"; }
+    async notificar() { /* sem Bluetooth: gerar() olha quais fluxos estão ligados */ }
+    async gravarDivisor(n) { this.divisor = n; return { stored: n, active: n }; }
     async gravarNomePulseira(nome) {           // a virtual "grava" o nome e o anuncia na próxima conexão
       nome = this.validarNomePulseira(nome);
       if (this.estado !== "conectado") throw new Error("pulseira sem conexão");
@@ -183,10 +187,10 @@
           acc: grav.map((x) => x / G + ruido(0.004)), gyro: gyro.map((x) => x + ruido(0.15)),
         };
         const ts = this.t0 + this.tSim * 1000;
-        const n = Math.round(this.tSim * TAXA.euler);
+        const n = s.n = Math.round(this.tSim * TAXA.euler);
         for (const f of FLUXOS) {
-          if (!ENC[f.key] || !this.streams.includes(f.key)) continue;
-          if (TAXA[f.key] < 52 && n % 5 !== 0) continue;   // raw e quat a ~10 Hz, como no firmware
+          if (!ENC[f.key] || !this.ligados.has(f.key)) continue;
+          if (n % (TAXA[f.key] < 52 ? 5 : this.divisor) !== 0) continue;   // raw e quat a ~10 Hz, como no firmware
           this.aoNotificar(f, { target: { value: ENC[f.key](s) }, timeStamp: ts });
         }
       }

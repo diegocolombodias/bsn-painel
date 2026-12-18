@@ -99,6 +99,12 @@ main > iframe { position: absolute; inset: 0; width: 100%; height: 100%; border:
   <h1>BSN Bioxthica · várias pulseiras</h1>
   <span class="muted" id="resumo"></span>
   <span class="spacer"></span>
+  <label class="muted">Modo
+    <select id="modo" title="Vale para todas as pulseiras. Rastreamento: só ângulos, acelerômetro e giroscópio, em taxa menor, para caber mais pulseiras no mesmo Bluetooth">
+      <option value="completo">completo</option><option value="rastreamento">rastreamento</option></select></label>
+  <label class="muted" id="divBox">Taxa
+    <select id="div"><option value="1">52 Hz</option><option value="2">26 Hz</option><option value="3">17 Hz</option><option value="4">13 Hz</option></select></label>
+  <span class="muted" id="modoMsg" aria-live="polite"></span>
   <button id="btnGravar" title="Inicia ou para a gravação de CSV em todas as pulseiras conectadas (cada uma baixa o próprio .zip)">● Gravar todas</button>
   <button id="btnTema" title="Tema">Tema: auto</button>
   <a id="lnkUma" href="index.html" title="Painel com uma pulseira só">Uma BSN</a>
@@ -116,6 +122,8 @@ main > iframe { position: absolute; inset: 0; width: 100%; height: 100%; border:
   </section>
 </main>
 
+<script src="bsn_filtros.js"></script>
+<script src="bsn_ble.js"></script>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -271,6 +279,11 @@ function desenharGrafico(cv, hist) {
   });
 }
 
+// só com o pacote único, que traz um contador de amostras
+function textoPerda(p) {
+  const n = p ? p.recebidos + p.perdidos : 0;
+  return n ? ` · perda ${fmt(100 * p.perdidos / n, 1)}%` : "";
+}
 function atualizar() {
   const agora = Date.now();
   let algum = false;
@@ -295,13 +308,30 @@ function atualizar() {
     if (con) d.hist.push({ t: agora, r: v?.roll_deg, p: v?.pitch_deg, y: v?.yaw_deg });
     while (d.hist.length && agora - d.hist[0].t > JANELA_S * 1000) d.hist.shift();
     if (ativa === "todas") desenharGrafico(c.querySelector("canvas"), d.hist);
-    c.querySelector(".hz").textContent = con && s.rates?.euler != null ? `Euler ${fmt(s.rates.euler, 1)} Hz` : "";
+    c.querySelector(".hz").textContent = con && s.rates?.euler != null ? `Euler ${fmt(s.rates.euler, 1)} Hz${textoPerda(s.perda)}` : "";
     c.querySelector(".bat").textContent = s.battery == null ? "" : `Bateria ${s.battery}%`;
     const falta = con ? p.calRestante() : null;
     c.querySelector(".cal").textContent = falta ? `Calibrando: mais ${falta} s (deixe a pulseira parada e deitada)` : "";
   }
   $("vazio").hidden = algum;
 }
+
+// ------------------------------------------------------------------ modo de todas as pulseiras
+// A preferência fica no navegador: cada aba nova a lê ao abrir (bsn_ble.js).
+{ const m = BsnBle.lerModo(); $("modo").value = m.modo; $("div").value = String(m.div); }
+function mostrarDiv() { $("divBox").hidden = $("modo").value !== "rastreamento"; }
+mostrarDiv();
+$("modo").onchange = $("div").onchange = async () => {
+  const modo = $("modo").value, div = Number($("div").value);
+  BsnBle.salvarModo(modo, div);
+  mostrarDiv();
+  $("modo").disabled = $("div").disabled = true; $("modoMsg").textContent = "mudando…";
+  const falhas = [];
+  await Promise.all(disp.map(async (d) => {
+    try { await painel(d)?.modo(modo, div); } catch (e) { falhas.push(`${nome(d)}: ${e.message}`); }
+  }));
+  $("modo").disabled = $("div").disabled = false; $("modoMsg").textContent = falhas.join("; ");
+};
 
 // ------------------------------------------------------------------ ações gerais
 // Gravar todas: cada aba grava e baixa o próprio .zip; ao parar, esta página baixa também

@@ -15,6 +15,13 @@
     return [deg(Math.atan2(m[2][1], m[2][2])), -deg(Math.asin(Math.max(-1, Math.min(1, m[2][0])))), deg(Math.atan2(m[1][0], m[0][0]))];
   }
 
+  // inversa de eulerFromMatrix: R = Rz(yaw)·Ry(pitch)·Rx(roll)
+  function matrixFromEuler(roll, pitch, yaw) {
+    const [r, p, y] = [roll, pitch, yaw].map((a) => a * Math.PI / 180);
+    const cr = Math.cos(r), sr = Math.sin(r), cp = Math.cos(p), sp = Math.sin(p), cy = Math.cos(y), sy = Math.sin(y);
+    return [[cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr], [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr], [-sp, cp * sr, cp * cr]];
+  }
+
   // Espalha amostras que chegam em rajada (mesmo horário) pelo período medido.
   class TimeSmoother {
     constructor() { this.arr = {}; this.last = {}; }
@@ -104,7 +111,7 @@
     constructor(cfg = null, qMount = null, biasCounts = null) {
       this.cfg = { ...CONFIG_PADRAO, ...(cfg || {}) };
       this.Q = qMount || I3;
-      this._lastRotmatT = -1e9;
+      this._lastRotmatT = -1e9; this._lastGravT = -1e9;
       this.reset(biasCounts);
     }
     reset(biasCounts = null) {
@@ -136,9 +143,14 @@
         this._lastRotmatT = t;
         return ["euler_f", this.angles(t, ...eulerFromMatrix(matmul(m, transpose(this.Q))))];
       }
-      if (key === "euler" && t - this._lastRotmatT > 0.5) return ["euler_f", this.angles(t, v.roll_deg, v.pitch_deg, v.yaw_deg)];
+      if (key === "euler" && t - this._lastRotmatT > 0.5) {   // modo rastreamento: só os ângulos
+        const m = matrixFromEuler(v.roll_deg, v.pitch_deg, v.yaw_deg);
+        if (t - this._lastGravT > 0.5) this.still.addGravity(t, m[2]);   // 3ª linha = direção "para cima" no sensor
+        return ["euler_f", this.angles(t, ...eulerFromMatrix(matmul(m, transpose(this.Q))))];
+      }
       if (key === "gravity") {
         const g = [v.gx_ms2, v.gy_ms2, v.gz_ms2];
+        this._lastGravT = t;
         this.still.addGravity(t, g);
         const gf = this.lpGrav.update(t, matvec(this.Q, g));
         return ["gravity_f", { gx_ms2: gf[0], gy_ms2: gf[1], gz_ms2: gf[2] }];
