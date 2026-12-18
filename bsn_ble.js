@@ -27,6 +27,8 @@
   const DISPONIVEIS = ["quat", "raw", "euler", "rotmat", "heading", "gravity"];
   const PADRAO = ["raw", "euler", "rotmat", "heading", "gravity"];
   const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+  const SEM_DADOS_MS = 8000;      // conectada e sem nenhuma amostra por este tempo: reinicia a conexão
+  const PAUSA_REBOOT_MS = 2000;   // o firmware reinicia a cada desconexão: espera antes da 1ª tentativa
 
   const CONFIG = [
     { key: "cfg_fusion", uuid: u("0301"), desc: "Fusão: freq u8 + features u32 (escrita sem efeito)", dec: (d) => ({ frequency_hz: d.getUint8(0), feature: hex8(u32(d, 1)) }) },
@@ -91,7 +93,7 @@
       this.pipeline = new BsnFiltros.MotionPipeline();
       this.usarCal = true; this.rec = null; this.fila = Promise.resolve();
       this.desconectando = false; this.reconectando = false;
-      this.manipuladores = {};
+      this.comOuvinte = new WeakSet();   // características que já têm o ouvinte de notificação
       setInterval(() => this.tique(), 1000);
     }
     get suportado() { return !!(navigator.bluetooth && window.isSecureContext); }
@@ -215,6 +217,7 @@
             await this.op(() => c.startNotifications().then(() => c.stopNotifications())).catch(() => {});
           }
           this.streams = [];
+          this.conectadoEm = Date.now(); this.ultimaAmostra = 0;
           this.mudar("conectado");
           await this.definirFluxos(fluxos);
           return;
@@ -320,6 +323,8 @@
       const ok = () => this.estado === "conectado" && this.gatt && this.gatt.connected;
       this.reconectando = true;
       try {
+        this.mudar("erro", "conexão perdida — aguardando a pulseira reiniciar…");
+        await esperar(PAUSA_REBOOT_MS);
         for (let n = 1; !parar(); n++) {
           if (ok()) return;                                          // voltou por outro caminho
           if (n > 1) {
@@ -360,9 +365,10 @@
         if (liga === estava) continue;
         try {
           if (liga) {
-            if (!this.manipuladores[f.key]) {
-              this.manipuladores[f.key] = (ev) => this.aoNotificar(f, ev);
-              c.addEventListener("characteristicvaluechanged", this.manipuladores[f.key]);
+            // a cada reconexão o Chrome entrega objetos novos: o ouvinte vai em cada objeto, uma vez só
+            if (!this.comOuvinte.has(c)) {
+              this.comOuvinte.add(c);
+              c.addEventListener("characteristicvaluechanged", (ev) => this.aoNotificar(f, ev));
             }
             await this.op(() => c.startNotifications());
           } else {
@@ -377,6 +383,7 @@
 
     aoNotificar(f, ev) {
       if (!this.streams.includes(f.key)) return;
+      this.ultimaAmostra = Date.now();
       let v;
       try { v = f.dec(ev.target.value); } catch { return; } // pacote truncado
       const tRaw = (performance.timeOrigin + ev.timeStamp) / 1000;
@@ -393,12 +400,24 @@
       if (this.estado !== "conectado") return;
       const agora = Date.now() / 1000;
       for (const k of this.streams) this.taxas[k] = this.smooth.taxa(k, agora);
+      this.vigiarDados();
       this.tiques = (this.tiques || 0) + 1;
       if (this.tiques % 30 === 0 && this.gatt && this.gatt.connected) {
         this.op(async () => (await (await this.gatt.getPrimaryService("battery_service")).getCharacteristic("battery_level")).readValue())
           .then((b) => { this.bateria = b.getUint8(0); }).catch(() => {});
       }
       this.emitir([this.status()]);
+    }
+
+    // Depois de uma reconexão rápida, a pulseira pode aceitar as notificações e não mandar nada
+    // (visto na BSN-01 em 18/12, com duas pulseiras). Se passar SEM_DADOS_MS sem nenhuma amostra,
+    // derruba a conexão (o firmware reinicia a cada desconexão) e reconecta com os mesmos fluxos.
+    vigiarDados() {
+      if (!this.streams.length || this.abrindo || this.reconectando || this.desconectando) return;
+      if (!this.gatt || !this.gatt.connected) return;
+      if (Date.now() - Math.max(this.ultimaAmostra || 0, this.conectadoEm || 0) < SEM_DADOS_MS) return;
+      this.mudar("erro", "a pulseira parou de mandar dados — reiniciando a conexão…");
+      this.gatt.disconnect();                  // dispara gattserverdisconnected → aoCair → reconectar
     }
 
     // -------------------------------------------------------- calibração e filtros
