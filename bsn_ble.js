@@ -26,6 +26,7 @@
   ];
   const DISPONIVEIS = ["quat", "raw", "euler", "rotmat", "heading", "gravity"];
   const PADRAO = ["raw", "euler", "rotmat", "heading", "gravity"];
+  const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
   const CONFIG = [
     { key: "cfg_fusion", uuid: u("0301"), desc: "Fusão: freq u8 + features u32 (escrita sem efeito)", dec: (d) => ({ frequency_hz: d.getUint8(0), feature: hex8(u32(d, 1)) }) },
@@ -89,7 +90,7 @@
       this.smooth = new BsnFiltros.TimeSmoother();
       this.pipeline = new BsnFiltros.MotionPipeline();
       this.usarCal = true; this.rec = null; this.fila = Promise.resolve();
-      this.desconectando = false;
+      this.desconectando = false; this.reconectando = false;
       this.manipuladores = {};
       setInterval(() => this.tique(), 1000);
     }
@@ -186,13 +187,13 @@
       });
     }
 
-    async abrir(tentativas = 2) {
+    async abrir(tentativas = 2, fluxos = PADRAO) {
       if (this.abrindo) return;
       this.abrindo = true;
-      try { await this.abrirTentando(tentativas); } finally { this.abrindo = false; }
+      try { await this.abrirTentando(tentativas, fluxos); } finally { this.abrindo = false; }
     }
 
-    async abrirTentando(tentativas) {
+    async abrirTentando(tentativas, fluxos) {
       const d = this.dispositivo;
       for (let i = 1; ; i++) {
         try {
@@ -215,7 +216,7 @@
           }
           this.streams = [];
           this.mudar("conectado");
-          await this.definirFluxos(PADRAO);
+          await this.definirFluxos(fluxos);
           return;
         } catch (e) {
           if (i >= tentativas) {
@@ -303,11 +304,50 @@
       }
     }
 
+    // Queda de conexão (no Linux, em geral "Connection timeout" do controlador Bluetooth): tenta de
+    // novo sem limite, com intervalo crescente, até voltar ou até o usuário clicar em Desconectar,
+    // e religa os mesmos fluxos que estavam ativos.
     aoCair() {
-      if (this.desconectando || this.abrindo || this.estado === "desconectado") return;
+      if (this.desconectando || this.abrindo || this.estado === "desconectado" || this.reconectando) return;
+      const fluxos = this.streams.length ? this.streams.slice() : PADRAO;
       this.streams = []; this.taxas = {};
-      this.mudar("erro", "conexão perdida — reconectando…");
-      this.abrir(3);
+      this.reconectar(fluxos);
+    }
+
+    async reconectar(fluxos) {
+      const d = this.dispositivo;
+      const parar = () => this.dispositivo !== d || this.desconectando || this.estado === "desconectado";
+      const ok = () => this.estado === "conectado" && this.gatt && this.gatt.connected;
+      this.reconectando = true;
+      try {
+        for (let n = 1; !parar(); n++) {
+          if (ok()) return;                                          // voltou por outro caminho
+          if (n > 1) {
+            // Depois de ~30 s sem a pulseira, o BlueZ apaga o registro dela e o Chrome responde
+            // "no longer in range" até ela ser vista de novo: escutar os anúncios a faz reaparecer.
+            this.mudar("erro", `conexão perdida — procurando a pulseira (tentativa ${n})…`);
+            const viu = await this.esperarAnuncio(d, Math.min(2000 * n, 10000) + 5000);
+            if (parar() || ok()) return;
+            await esperar(viu ? 300 : 1000);
+          }
+          this.mudar("erro", `conexão perdida — reconectando (tentativa ${n})…`);
+          await this.abrir(1, fluxos);
+          if (ok() || this.estado === "desconectado") return;
+        }
+      } finally { this.reconectando = false; }
+    }
+
+    // Espera um anúncio da pulseira (true) ou o fim do prazo (false). Sem watchAdvertisements, só espera.
+    async esperarAnuncio(d, ms) {
+      if (typeof d.watchAdvertisements !== "function") { await esperar(ms); return false; }
+      const ctrl = new AbortController();
+      try {
+        return await new Promise((res) => {
+          const t = setTimeout(() => res(false), ms);
+          d.addEventListener("advertisementreceived", () => { clearTimeout(t); res(true); }, { once: true, signal: ctrl.signal });
+          d.watchAdvertisements({ signal: ctrl.signal }).catch(() => {});   // se recusar, o prazo vence
+        });
+      } finally { ctrl.abort(); }
     }
 
     async definirFluxos(queridos) {
