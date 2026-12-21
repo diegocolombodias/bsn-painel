@@ -64,7 +64,7 @@
     status() { return { ...super.status(), demo: true, cena: this.cena }; }
 
     post(caminho, corpo = {}) {
-      if (caminho === "/api/demo") { this.mudarCena(corpo.cena); return Promise.resolve(); }
+      if (caminho === "/api/demo") { if (corpo.t0) this.corpoT0 = corpo.t0; this.mudarCena(corpo.cena); return Promise.resolve(); }
       return super.post(caminho, corpo);
     }
 
@@ -77,6 +77,7 @@
       this.dispositivo = { id, name: this.nomeGravado || NOME };
       this.nomePendente = null;
       this.mudar("conectando");
+      this.conectadoEm = Date.now();
       await new Promise((r) => setTimeout(r, 900));
       this.info = this.infoFalsa();
       this.gsf = { stored: this.gsfGravado, active: this.gsfEmUso };
@@ -137,11 +138,23 @@
     // ------------------------------------------------------------ movimento simulado
     // cenas: "parada" (na mesa), "livre" (mexendo devagar), "giro" (3 voltas sobre a mesa e para)
     mudarCena(cena, inicial = false) {
-      if (!["parada", "livre", "giro"].includes(cena)) return;
+      if (!["parada", "livre", "giro", "corpo"].includes(cena)) return;
       this.cena = cena; this.cenaT0 = this.tSim || 0;
       this.base = this.yawVerdade || 0;
       this.cenaInicial = inicial;
       if (!inicial) this.emitir([this.status()]);
+    }
+    noCorpo(unix) {
+      const C = raiz.BsnCorpo;
+      if (!C || !this.corpoT0) return null;
+      if (!this.segCache || unix - this.segCache.t > 1) {
+        let assoc = {};
+        try { assoc = JSON.parse(localStorage.getItem(C.CHAVE)).assoc || {}; } catch { /* nada associado */ }
+        this.segCache = { t: unix, seg: Object.keys(assoc).find((s) => assoc[s].id === this.dispositivo.id) || null };
+      }
+      if (!this.segCache.seg) return null;
+      const [roll, pitch, yaw] = C.paraEuler(C.simSensor(this.dispositivo.id, this.segCache.seg, unix - this.corpoT0 / 1000));
+      return { roll, pitch, yaw };
     }
     verdade(t) {
       const dt = t - this.cenaT0;
@@ -165,7 +178,10 @@
       const passo = 1 / TAXA.euler;
       while (this.tSim + passo <= agora) {
         this.tSim += passo;
-        const v = this.verdade(this.tSim);
+        // cena "corpo": a pulseira presa no segmento que a aba Corpo associou a ela (bsn_corpo.js)
+        const c = this.cena === "corpo" ? this.noCorpo((performance.timeOrigin + this.t0) / 1000 + this.tSim) : null;
+        const v = c || this.verdade(this.tSim);
+        if (c) { this.yawVerdade = this.yawMedido = v.yaw; }
         // a pulseira mede o yaw com a escala da unidade × fator em uso (×10000), mais uma deriva lenta
         const escala = ESCALA_UNIDADE * this.gsfEmUso / 10000;
         this.yawMedido += escala * wrap(v.yaw - this.yawVerdade) + 0.004 * passo;

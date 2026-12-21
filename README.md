@@ -18,6 +18,14 @@ Para usar várias pulseiras ao mesmo tempo, abra https://diegocolombodias.github
 
 O painel abre sempre no **modo rastreamento**, pensado para várias pulseiras: recebe só ângulos, acelerômetro e giroscópio, na taxa escolhida (26 Hz por padrão), o que reduz o tráfego Bluetooth. Para ver todos os fluxos, escolha **Modo: completo** no topo; essa escolha vale até recarregar a página. Matriz, gravidade e heading da tela passam a ser calculados a partir dos ângulos. A taxa só muda em pulseiras com firmware que aceite esse ajuste.
 
+A aba **Corpo** usa as pulseiras juntas num esqueleto 3D. Clique num segmento do boneco para escolher a pulseira presa nele e calibre em três passos:
+
+1. **Alinhar na mesa:** pulseiras deitadas, apontando para o mesmo lado.
+2. **Calibrar postura:** pulseiras presas; a pessoa fica em pé, com os braços ao lado do corpo e as palmas voltadas para as coxas.
+3. **Medir a frente:** a pessoa ergue os braços estendidos à frente, até a horizontal.
+
+A aba mostra os ângulos articulares (ombro, cotovelo, punho e outros). **Gravar todas** inclui os segmentos e os ângulos em CSV. Sem magnetômetro, o rumo de cada pulseira deriva: se os segmentos parados se desalinharem, calibre a postura de novo. Com as pulseiras virtuais, **Simular movimento** mostra a aba funcionando sem nenhuma pulseira real.
+
 ## Nomes das pulseiras
 
 O botão **✎ Renomear**, no topo do painel, dá um nome a cada pulseira:
@@ -40,6 +48,7 @@ Para conhecer a interface sem uma pulseira, clique em **Conectar…** e escolha 
 - `index.html`: o painel.
 - `multi.html`: várias pulseiras, uma aba para cada e uma aba com todas.
 - `bsn_ble.js`: conexão Web Bluetooth e decodificação dos fluxos da pulseira.
+- `bsn_corpo.js`: aba Corpo (esqueleto, calibração, ângulos articulares e simulação).
 - `bsn_demo.js`: pulseira virtual de demonstração (dados simulados).
 - `bsn_filtros.js`: filtros, idênticos à referência em Python do projeto (diferença ≤ 7×10⁻⁷°).
 - `teste_bluetooth.html`: diagnóstico da conexão.

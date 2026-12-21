@@ -179,7 +179,7 @@
         rates: Object.fromEntries(Object.entries(this.taxas).map(([k, v]) => [k, Math.round(v * 10) / 10])),
         recording: this.rec ? "no navegador (baixa um .zip ao parar)" : null, info: this.info,
         filter: { ...this.pipeline.state(), use_calibration: this.usarCal },
-        gyro_sf: this.gsf || null,
+        gyro_sf: this.gsf || null, conexao: this.estado === "conectado" ? this.conectadoEm || null : null,
         modo: this.modo, div: this.div, taxa_envio: this.taxaEnvio, pacote: this.ligados.has("pacote"),
         perda: this.perda ? { recebidos: this.perda.recebidos, perdidos: this.perda.perdidos } : null,
       };

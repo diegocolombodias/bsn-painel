@@ -13,6 +13,7 @@
   --text-primary: #191919; --text-secondary: #666666;
   --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
   --series-1: #257de0; --series-2: #f47230; --series-3: #00b894;
+  --series-4: #8e5bd8; --series-5: #d6408a; --series-6: #a5682a; --series-7: #5a6f80; --series-8: #6aa31d;
   --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d;
   --btn: #f1f1f1; --btn-hover: #e7e7e7; --accent: #257de0;
 }
@@ -23,6 +24,7 @@
     --text-primary: #efefef; --text-secondary: #9c9c9c;
     --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
     --series-1: #338ced; --series-2: #e76624; --series-3: #00a888;
+    --series-4: #a275eb; --series-5: #e35a9c; --series-6: #c2843f; --series-7: #8296a8; --series-8: #7fbb2c;
     --btn: #262626; --btn-hover: #303030; --accent: #338ced;
   }
 }
@@ -32,6 +34,7 @@
   --text-primary: #efefef; --text-secondary: #9c9c9c;
   --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
   --series-1: #338ced; --series-2: #e76624; --series-3: #00a888;
+  --series-4: #a275eb; --series-5: #e35a9c; --series-6: #c2843f; --series-7: #8296a8; --series-8: #7fbb2c;
   --btn: #262626; --btn-hover: #303030; --accent: #338ced;
 }
 * { box-sizing: border-box; }
@@ -73,7 +76,19 @@ nav.abas {
 .demo { color: var(--warning); font-size: 11px; font-weight: 700; }
 main { flex: 1; min-height: 0; position: relative; }
 main > iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
-#todas { position: absolute; inset: 0; overflow: auto; padding: 16px 20px; }
+#todas, #corpo { position: absolute; inset: 0; overflow: auto; padding: 16px 20px; }
+.corpo-grade { display: grid; grid-template-columns: minmax(380px, 3fr) minmax(320px, 2fr); gap: 14px; align-items: start; }
+@media (max-width: 900px) { .corpo-grade { grid-template-columns: 1fr; } }
+.corpo-lado { display: flex; flex-direction: column; gap: 14px; }
+#corpo .corpo-vista canvas { width: 100%; height: 560px; display: block; touch-action: none; cursor: grab; }
+#corpo h2 { font-size: 15px; margin: 0 0 8px; }
+#corpo table { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 8px; }
+#corpo td { padding: 4px 6px; border-top: 1px solid var(--border); vertical-align: top; }
+#corpo td:last-child { text-align: right; }
+#corpo .c-ang td:last-child { text-align: left; font-variant-numeric: tabular-nums; }
+#corpo .c-passos { padding-left: 18px; margin: 0; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+#corpo .c-linha { display: flex; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+#corpo .c-msg { font-size: 13px; font-weight: 600; margin-top: 10px; min-height: 1.2em; }
 .grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
 .cartao {
   background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
@@ -120,10 +135,12 @@ main > iframe { position: absolute; inset: 0; width: 100%; height: 100%; border:
         Esta aba mostra o resumo de todas lado a lado.</p>
     </div>
   </section>
+  <section id="corpo" hidden></section>
 </main>
 
 <script src="bsn_filtros.js"></script>
 <script src="bsn_ble.js"></script>
+<script src="bsn_corpo.js"></script>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -176,6 +193,7 @@ function fecharAba(d) {
 function mostrar(id) {
   ativa = id;
   $("todas").hidden = id !== "todas";
+  $("corpo").hidden = id !== "corpo";
   for (const d of disp) d.iframe.hidden = d.id !== id;
   desenharAbas();
 }
@@ -188,7 +206,12 @@ function desenharAbas() {
   t.className = "aba" + (ativa === "todas" ? " ativa" : "");
   t.textContent = `Todas (${conectadas}/${disp.length})`;
   t.onclick = () => mostrar("todas");
-  nav.append(t);
+  const tc = document.createElement("span");
+  tc.className = "aba" + (ativa === "corpo" ? " ativa" : "");
+  tc.textContent = "Corpo";
+  tc.title = "As pulseiras juntas no esqueleto: escolha onde cada uma está presa";
+  tc.onclick = () => mostrar("corpo");
+  nav.append(t, tc);
   for (const d of disp) {
     const s = estado(d), [ico, cor] = ESTADO[s?.state] || ESTADO.desconectado;
     const a = document.createElement("span");
@@ -350,10 +373,12 @@ $("btnGravar").onclick = async () => {
     if (!gravandoEm.length) { btn.title = "Nenhuma pulseira conectada"; return; }
     inicioTodas = carimbo();
     gravando = true;
+    corpo.gravar(true);
     for (const d of gravandoEm) painel(d).gravar(true);
   } else {
     gravando = false;
     btn.disabled = true;
+    const doCorpo = corpo.gravar(false);
     const gravs = [];
     for (const d of gravandoEm) {
       const p = painel(d);                    // a aba pode ter sido fechada durante a gravação
@@ -362,7 +387,7 @@ $("btnGravar").onclick = async () => {
       const g = p.ultimaGravacao();
       if (g && g.inicio >= inicioTodas) gravs.push(g);
     }
-    if (gravs.length) baixarTodas(gravs, painel(gravandoEm.find((d) => painel(d))).zip);
+    if (gravs.length) baixarTodas(gravs, BsnBle.zip, doCorpo);
     btn.disabled = false;
   }
   btn.classList.toggle("on", gravando);
@@ -400,7 +425,7 @@ function alinhar(series, passo = 0.02) {
   return { texto: out.join("\n") + "\n", t0, t1, n: out.length - 1, ok };
 }
 
-function baixarTodas(gravs, zipf) {
+function baixarTodas(gravs, zipf, doCorpo = []) {
   const usados = {}, arquivos = [], series = [];
   for (const g of gravs) {
     let pasta = g.nome; usados[pasta] = (usados[pasta] || 0) + 1;
@@ -411,6 +436,7 @@ function baixarTodas(gravs, zipf) {
   }
   const al = alinhar(series);
   if (al) arquivos.push({ nome: "todas_alinhadas.csv", texto: al.texto });
+  arquivos.push(...doCorpo);
   const quando = (t) => new Date(t * 1000).toLocaleString("pt-BR");
   arquivos.push({ nome: "LEIAME.txt", texto: [
     `Gravação de ${gravs.length} pulseira(s) pelo painel BSN (multi.html), iniciada em ${inicioTodas}.`,
@@ -424,6 +450,7 @@ function baixarTodas(gravs, zipf) {
     "por interpolação linear (o yaw pelo caminho mais curto através de ±180°), só no intervalo em que todas",
     "têm dados. Fonte de cada pulseira: " + series.map((s) => `${s.pasta} = ${s.fluxo}`).join(", ") + ".",
     "euler_f = ângulos filtrados e calibrados no painel; euler = os enviados pela pulseira.",
+    ...(doCorpo.length ? ["", "corpo_*.csv: segmentos e ângulos articulares da aba Corpo; ver corpo_LEIAME.txt."] : []),
     al && al.n ? `Intervalo comum: ${quando(al.t0)} a ${quando(al.t1)} (${al.n} linhas).` : "Sem intervalo comum a todas as pulseiras: todas_alinhadas.csv ficou só com o cabeçalho.",
     "",
   ].join("\n") });
@@ -454,6 +481,24 @@ setInterval(() => {
   const chave = disp.map((d) => { const s = estado(d); return `${d.id}:${s?.state}:${s?.nome}:${s?.demo}`; }).join("|") + ativa;
   if (chave !== ultimoEstado) { ultimoEstado = chave; desenharAbas(); }
 }, AMOSTRA_MS);
+
+// ------------------------------------------------------------------ aba Corpo
+const corpo = BsnCorpo.montarAba($("corpo"), {
+  pulseiras: () => {
+    const ps = disp.map((d) => {
+      const s = estado(d), p = painel(d);
+      if (!s || !s.mac) return null;
+      const con = s.state === "conectado";
+      return { id: s.mac, nome: s.nome || `BSN ${d.n}`, n: d.n, conectado: con, conexao: s.conexao, demo: !!s.demo,
+        euler: con ? p.ultimo("euler") : null, cena: (c, t0) => p.cena(c, t0) };
+    }).filter(Boolean);
+    // nomes repetidos (as pulseiras virtuais, por exemplo) levam o número da aba
+    const vezes = {};
+    for (const p of ps) vezes[p.nome] = (vezes[p.nome] || 0) + 1;
+    for (const p of ps) if (vezes[p.nome] > 1) p.nome += ` · aba ${p.n}`;
+    return ps;
+  },
+});
 
 novaAba({ demo: demoInicial });
 </script>

@@ -368,6 +368,7 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 
 <script src="bsn_filtros.js"></script>
 <script src="bsn_ble.js"></script>
+<script src="bsn_corpo.js"></script>
 <script src="bsn_demo.js"></script>
 <script>
 "use strict";
@@ -1112,7 +1113,8 @@ function onStatus(s) {
   renderGsf();
   $("avisoDemo").hidden = !(s.demo && s.state !== "desconectado");
   if (s.demo) $("demoCena").textContent = { parada: "agora: parada na mesa", livre: "agora: movimento livre",
-    giro: "agora: girando 3 voltas (use o Teste de giro: Iniciar antes, Parar depois)" }[s.cena] || "";
+    giro: "agora: girando 3 voltas (use o Teste de giro: Iniciar antes, Parar depois)",
+    corpo: "agora: presa no corpo virtual (aba Corpo de Várias BSNs)" }[s.cena] || "";
 }
 function renderModo(s) {
   $("modoBox").hidden = !s.modo;                // só na conexão direta pelo navegador
@@ -1317,6 +1319,8 @@ window.bsnPainel = {
   gravarNomePulseira: (nome) => backend ? backend.post("/api/device_name", { nome }) : Promise.reject(new Error("sem conexão")),
   zip: (arquivos) => BsnBle.zip(arquivos),
   desconectar: () => post("/api/disconnect", {}),
+  // aba Corpo: põe a pulseira virtual no corpo simulado (t0: início da simulação, ms)
+  cena: (c, t0) => backend && backend === bleDemo ? backend.post("/api/demo", { cena: c, t0 }) : null,
   // multi.html muda o modo de todas; quem guarda a preferência é ela
   modo: (modo, div) => calOcupada ? Promise.reject(new Error("calibração em andamento")) : post("/api/modo", { modo, div, salvar: false }),
 };
