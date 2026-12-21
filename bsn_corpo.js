@@ -167,7 +167,7 @@
       for (const s of SEGMENTOS) {
         const a = this.assoc[s.id], u = a && this.ult[a.id], c = a && this.cal && this.cal.sensores[a.id];
         estado[s.id] = !a ? "livre" : !this.conectada(a.id) || !u || agora - u.chegada > 1.5 ? "sem dados"
-          : !c ? "sem calibração" : c.conexao !== u.conexao ? "recalibrar" : "ok";
+          : !c ? "sem calibração" : c.conexao !== u.conexao ? "recalibrar" : this.cal.frente !== "medida" ? "sem frente" : "ok";
         O[s.id] = estado[s.id] === "ok" ? mm(P, mm(u.R, c.M)) : s.pai ? O[s.pai] : B;
       }
       return { O, estado };
@@ -179,14 +179,15 @@
       });
     }
 
-    // parada: nos últimos 1,5 s, nenhuma pulseira girou mais de 3° em relação à última amostra
-    parado(ids, agora) {
+    // parada: na janela (1,5 s), nenhuma pulseira girou mais que lim (3°) em relação à última amostra.
+    // Na frente, com os braços estendidos, o tremor passa de 3°: lá a janela é 1 s e o limite 8°.
+    parado(ids, agora, lim = 3, jan = 1.5) {
       for (const id of ids) {
-        const b = (this.buf[id] || []).filter((x) => agora - x.t <= 1.5);
-        if (b.length < 8 || b[b.length - 1].t - b[0].t < 1) return { ok: false, porque: `${this.nome(id)}: poucos dados` };
+        const b = (this.buf[id] || []).filter((x) => agora - x.t <= jan);
+        if (b.length < 5 || b[b.length - 1].t - b[0].t < 0.7 * jan) return { ok: false, porque: `${this.nome(id)}: poucos dados` };
         const R = b[b.length - 1].R;
         const max = Math.max(...b.map((x) => anguloEntre(x.R, R)));
-        if (max > 3) return { ok: false, porque: `${this.nome(id)} em movimento (${max.toFixed(1)}°)` };
+        if (max > lim) return { ok: false, porque: `segure parado (${this.nome(id)} mexeu ${max.toFixed(0)}°)` };
       }
       return { ok: true };
     }
@@ -210,10 +211,12 @@
       return desv;
     }
     calibrar(caps) {
-      this.cal = { psi: 0, frente: "mesa", quando: Date.now(), sensores: {} };
+      // a frente é obrigatória (passo 3): sem ela, abdução pode virar flexão, se a pessoa não estiver
+      // de frente para a direção das pulseiras na mesa (visto pelo usuário em 21/12/2026)
+      this.cal = { psi: 0, frente: "pendente", quando: Date.now(), sensores: {} };
       for (const [id, Rcal] of Object.entries(caps)) this.cal.sensores[id] = { Rcal, conexao: this.ult[id].conexao };
       this.recalcular();
-      this.evento(`postura N calibrada (${Object.keys(caps).length} pulseira(s)); frente = mesa`);
+      this.evento(`postura N calibrada (${Object.keys(caps).length} pulseira(s)); falta medir a frente`);
     }
     recalcular() {
       const F = mm(Rz(this.cal.psi * RAD), B);
@@ -346,7 +349,7 @@
   // ------------------------------------------------------------ interface
   const CORES = ["--series-1", "--series-2", "--series-3", "--series-4", "--series-5", "--series-6", "--series-7", "--series-8"];
   const VISTAS = { persp: [-35, 15], frente: [0, 2], lado: [-90, 2], cima: [0, 89] };
-  const ESTADO_TXT = { ok: "ok", "sem dados": "sem dados", "sem calibração": "calibre a postura", recalibrar: "reconectou: calibre a postura de novo", livre: "" };
+  const ESTADO_TXT = { ok: "ok", "sem dados": "sem dados", "sem calibração": "calibre a postura", recalibrar: "reconectou: calibre a postura de novo", "sem frente": "meça a frente (passo 3)", livre: "" };
   const fmt = (x, d = 1) => (x == null || !isFinite(x) ? "—" : x.toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d }));
   const esperarMs = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -361,7 +364,7 @@
         <option value="lado">de lado (direito)</option><option value="cima">de cima</option></select></label>
       <label class="muted">Altura <input class="c-altura" type="number" min="1" max="2.4" step="0.01" style="width:72px"> m</label></div>
     <canvas class="c-tela" role="img" aria-label="Esqueleto: clique num segmento para escolher a pulseira dele"></canvas>
-    <div class="muted">Arraste para girar a vista. Clique num segmento para escolher a pulseira dele. Linha tracejada: segmento com pulseira, mas sem calibração válida.</div>
+    <div class="muted">Arraste para girar a vista. Clique num segmento para escolher a pulseira dele. Linha tracejada: segmento com pulseira, mas ainda sem a calibração completa (postura e frente).</div>
   </div>
   <div class="corpo-lado">
     <div class="cartao">
@@ -372,16 +375,32 @@
     <div class="cartao">
       <h2>Calibração</h2>
       <ol class="c-passos">
-        <li><b>Mesa.</b> Conecte as pulseiras paradas, deitadas na mesa e apontando para o mesmo lado.
-          Se uma delas reconectar, ou para conferir, deixe-as assim e clique em <button class="c-mesa">Alinhar na mesa</button>
-          <div class="muted c-mesa-st"></div></li>
-        <li><b>Postura.</b> Prenda as pulseiras. A pessoa fica em pé, parada, com os braços ao lado do corpo e as palmas voltadas para as coxas.
-          <button class="c-postura">Calibrar postura</button> <div class="muted c-postura-st"></div></li>
-        <li><b>Frente</b> (recomendado). A pessoa ergue os braços estendidos à frente, até a horizontal, e segura; sem pulseira nos braços,
-          inclina o tronco à frente. <button class="c-frente">Medir a frente</button>
-          <div class="muted c-frente-st"></div></li>
+        <li class="c-passo" data-p="mesa"><span class="c-num">1</span><div>
+          <div class="c-tit">Mesa <span class="c-opc">(se alguma reconectou)</span></div>
+          <p>Pulseiras paradas, deitadas na mesa e apontando para o mesmo lado.</p>
+          <button class="c-btn c-mesa">Alinhar na mesa</button>
+          <div class="muted c-st c-mesa-st"></div></div></li>
+        <li class="c-passo" data-p="postura"><span class="c-num">2</span><div>
+          <div class="c-tit">Postura</div>
+          <p>Prenda as pulseiras. A pessoa fica em pé, parada, com os braços ao lado do corpo e as palmas voltadas para as coxas.</p>
+          <button class="c-btn c-postura">Calibrar postura</button>
+          <div class="muted c-st c-postura-st"></div></div></li>
+        <li class="c-passo" data-p="frente"><span class="c-num">3</span><div>
+          <div class="c-tit">Frente <span class="c-opc">(obrigatório)</span></div>
+          <p>Clique e a pessoa ergue os braços estendidos <b>pela frente</b> do corpo, não pelos lados, até a horizontal, e segura
+            por um segundo. Sem pulseira nos braços, ela inclina o tronco à frente.</p>
+          <svg class="c-fig" viewBox="0 0 190 72" role="img" aria-label="Pessoa de lado: o braço sobe pela frente até a horizontal">
+            <circle cx="40" cy="10" r="6"/><path d="M40 16 V44 M40 44 L34 66 M40 44 L46 66"/><path class="c-fig-antes" d="M40 20 L40 42"/>
+            <path class="c-fig-braco" d="M40 20 L70 20"/><path class="c-fig-seta" d="M48 40 Q66 36 68 26"/>
+            <text x="82" y="24">pela frente,</text><text x="82" y="40">até a horizontal</text></svg>
+          <button class="c-btn c-frente">Medir a frente</button>
+          <div class="muted c-st c-frente-st"></div></div></li>
       </ol>
-      <div class="c-msg" aria-live="polite"></div> <button class="c-cancelar" hidden>Cancelar</button>
+      <div class="c-vivo" hidden>
+        <div class="c-msg" aria-live="polite"></div>
+        <div class="c-barra" hidden><i></i><span class="c-marca"></span></div>
+        <button class="c-cancelar" hidden>Cancelar</button>
+      </div>
       <div class="c-sim" hidden><button class="c-simular">Simular movimento</button> <span class="muted c-sim-st"></span>
         <div class="muted">Só as pulseiras virtuais: o boneco virtual faz a postura N, ergue os braços e depois se exercita.</div></div>
     </div>
@@ -393,7 +412,10 @@
     let [az, el] = VISTAS.persp, sel = "antebraco_d", arrasto = null, ocupado = false, cancelar = false, simT0 = null;
     const agora = () => Date.now() / 1000;
     const cor = (v) => getComputedStyle(document.body).getPropertyValue(v).trim() || "#888";
-    const msg = (t) => { q(".c-msg").textContent = t; };
+    // o aviso de andamento (.c-vivo) fica dentro do passo em curso, logo abaixo do botão
+    const vivo = q(".c-vivo");
+    const msg = (t, tipo = "info") => { q(".c-msg").textContent = t; vivo.dataset.tipo = tipo; vivo.hidden = !t; };
+    const barra = (f) => { q(".c-barra").hidden = f == null; if (f != null) q(".c-barra i").style.width = `${Math.round(100 * Math.min(1, Math.max(0, f)))}%`; };
 
     // ------------------------------------------------ amostragem (50 Hz, mesmo com a aba escondida)
     setInterval(() => rast.amostrar(fonte.pulseiras(), agora()), 20);
@@ -424,11 +446,17 @@
     // ------------------------------------------------ calibração
     async function passo(btn, fn) {
       if (ocupado) return;
-      ocupado = true; cancelar = false; q(".c-cancelar").hidden = false;
-      for (const b of sec.querySelectorAll(".c-passos button")) b.disabled = true;
-      try { await fn(); } catch (e) { msg(e.message === "cancelado" ? "Cancelado." : `Não concluído: ${e.message}`); }
-      ocupado = false; q(".c-cancelar").hidden = true;
-      for (const b of sec.querySelectorAll(".c-passos button")) b.disabled = false;
+      ocupado = true; cancelar = false;
+      const li = btn.closest(".c-passo"), rotulo = btn.textContent;
+      li.querySelector(".c-st").after(vivo);
+      q(".c-cancelar").hidden = false; barra(null);
+      for (const b of sec.querySelectorAll(".c-passos .c-btn")) b.disabled = true;
+      btn.textContent = "Medindo…"; li.classList.add("rodando");
+      msg("Começando…"); requestAnimationFrame(() => vivo.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+      try { await fn(); } catch (e) { msg(e.message === "cancelado" ? "Cancelado." : `Não concluído: ${e.message}. Clique de novo para repetir.`, "erro"); }
+      ocupado = false; q(".c-cancelar").hidden = true; barra(null);
+      btn.textContent = rotulo; li.classList.remove("rodando");
+      for (const b of sec.querySelectorAll(".c-passos .c-btn")) b.disabled = false;
     }
     async function esperar(cond, texto, prazo) {
       const fim = Date.now() + prazo;
@@ -437,7 +465,9 @@
         const r = cond();
         if (r.ok) return r;
         if (Date.now() > fim) throw new Error(r.porque || "tempo esgotado");
-        msg(texto + (r.porque ? ` — ${r.porque}` : ""));
+        const resta = Math.ceil((fim - Date.now()) / 1000);
+        msg(texto + (r.porque ? ` ${r.porque}.` : "") + ` (${resta} s)`);
+        if ("prog" in r) barra(r.prog);
         await esperarMs(150);
       }
     }
@@ -451,29 +481,35 @@
       const ids = precisaAtivas();
       await esperar(() => rast.parado(ids, agora()), "Deixe as pulseiras paradas na mesa…", 20000);
       const d = rast.alinharMesa(ids), ref = d[0][1];
-      msg(`Rumos alinhados. Diferença que havia: ${d.map(([id, y]) => `${rast.nome(id)} ${fmt(((y - ref + 540) % 360) - 180)}°`).join(" · ")}.`);
+      msg(`✓ Rumos alinhados. Diferença que havia: ${d.map(([id, y]) => `${rast.nome(id)} ${fmt(((y - ref + 540) % 360) - 180)}°`).join(" · ")}. Agora calibre a postura (passo 2).`, "ok");
     });
     q(".c-postura").onclick = () => passo(q(".c-postura"), async () => {
       const ids = precisaAtivas();
       await esperar(() => rast.parado(ids, agora()), "Postura N, parado…", 30000);
       rast.calibrar(rast.capturar(ids, agora()));
-      msg(`Postura calibrada (${ids.length} pulseira(s)). Agora meça a frente (passo 3) ou a frente da mesa vale.`);
+      msg(`✓ Postura calibrada (${ids.length} pulseira(s)). Agora meça a frente (passo 3).`, "ok");
     });
     q(".c-frente").onclick = () => passo(q(".c-frente"), async () => {
-      if (!rast.cal) throw new Error("calibre a postura antes");
+      if (!rast.cal) throw new Error("calibre a postura antes (passo 2)");
       const ids = precisaAtivas().filter((id) => rast.cal.sensores[id]);
+      if (!ids.length) throw new Error("nenhuma pulseira conectada foi calibrada na postura: calibre a postura de novo");
+      if (!ids.some((id) => ["sup", "tronco"].includes((SEG[rast.segmentoDe(id)] || {}).grupo)))
+        throw new Error("a frente sai das pulseiras do braço, do antebraço, da mão ou do tronco; associe uma delas");
       await esperar(() => {
-        const g = rast.giroFrente(rast.capturar(ids, agora()));
-        return g < 45 ? { ok: false, porque: `giro de ${fmt(g, 0)}°, falta chegar a 45°` } : rast.parado(ids, agora());
-      }, "Braços estendidos à frente, até a horizontal, e segure…", 30000);
+        const t = agora(), g = rast.giroFrente(rast.capturar(ids, t));
+        if (g < 45) return { ok: false, porque: `Giro: ${fmt(g, 0)}° (precisa de 45° ou mais)`, prog: g / 90 };
+        const p = rast.parado(ids, t, 8, 1);
+        if (!p.ok) return { ...p, prog: g / 90 };
+        return p;
+      }, "Erga os braços estendidos à frente, até a horizontal, e segure.", 45000);
       const r = rast.frente(rast.capturar(ids, agora()));
       if (!r) throw new Error("nenhuma pulseira de braço ou de tronco girou o bastante");
-      msg(`Frente medida com ${r.n} pulseira(s). Pode voltar à posição de uso.` + (r.inclinacao > 20 ? ` Atenção: o eixo do movimento saiu ${fmt(r.inclinacao, 0)}° da horizontal; repita com os braços subindo bem à frente.` : ""));
+      msg(`✓ Frente medida com ${r.n} pulseira(s). Pode baixar os braços: os ângulos já aparecem.` + (r.inclinacao > 20 ? ` Atenção: o eixo do movimento saiu ${fmt(r.inclinacao, 0)}° da horizontal; repita com os braços subindo bem à frente.` : ""), r.inclinacao > 20 ? "aviso" : "ok");
     });
     q(".c-simular").onclick = () => {
       simT0 = Date.now();
       for (const p of fonte.pulseiras()) if (p.demo && p.cena) p.cena("corpo", simT0);
-      msg("Simulação iniciada: siga a fase indicada ao lado do botão.");
+      q(".c-sim-st").textContent = "simulação iniciada";
     };
 
     // ------------------------------------------------ tabelas
@@ -498,10 +534,17 @@
         "Rumo relativo: " + deit.map((id) => `${rast.nome(id)} ${fmt(((rumo(rast.ult[id].R) - rumo(rast.ult[deit[0]].R) + 540) % 360) - 180)}°`).join(" · ");
       const c = rast.cal;
       q(".c-postura-st").textContent = c ? `Calibrada às ${new Date(c.quando).toLocaleTimeString("pt-BR")} (há ${fmt((Date.now() - c.quando) / 60000, 0)} min), ${Object.keys(c.sensores).length} pulseira(s).` : "Ainda não calibrada.";
-      q(".c-frente-st").textContent = !c ? "" : c.frente === "medida" ? `Medida: ${fmt(c.psi, 0)}° em relação à mesa.` : "Usando a frente da mesa (a direção do eixo X das pulseiras alinhadas).";
+      const feito = { mesa: Object.keys(rast.alin).length > 0, postura: !!c, frente: !!c && c.frente === "medida" };
+      const atual = !c ? "postura" : !feito.frente ? "frente" : "";
+      for (const li of sec.querySelectorAll(".c-passo")) {
+        const p = li.dataset.p;
+        li.classList.toggle("feito", feito[p]); li.classList.toggle("atual", p === atual);
+        li.querySelector(".c-num").textContent = feito[p] ? "✓" : { mesa: "1", postura: "2", frente: "3" }[p];
+      }
+      q(".c-frente-st").textContent = !c ? "Depois da postura." : c.frente === "medida" ? `Medida: ${fmt(c.psi, 0)}° em relação à mesa.` : "Falta medir: os ângulos aparecem depois deste passo.";
       const ang = rast.angulos(O, estado), tg = q(".c-ang"); tg.replaceChildren();
       for (const a of ang) linha(tg, [a.j.nome + (a.parcial ? " *" : ""), a.t.nomes.map((n, i) => `${n} ${fmt(a.vals[i])}°`).join(" · ")]);
-      if (!ang.length) linha(tg, ["Aparecem depois da calibração de postura."]);
+      if (!ang.length) linha(tg, [c ? "Aparecem depois de medir a frente (passo 3)." : "Aparecem depois da calibração de postura e da frente."]);
       q(".c-ang-nota").textContent = (ang.some((a) => a.parcial) ? "* Segmento de referência sem pulseira: suposto parado na postura N. " : "") +
         (c ? "Sem magnetômetro, o rumo de cada pulseira deriva: se os segmentos parados se desalinharem, calibre a postura de novo." : "");
       const temDemo = rast.pulseiras.some((p) => p.demo);
@@ -517,6 +560,36 @@
       const dir = [-Math.sin(a), Math.cos(a), 0], cima = vet(dir, esc(d, -1)), centro = [0, 0, 0.5 * H], D = 3.5 * H, k = Math.min(w, h) / (1.15 * H);
       return (p) => { const v = soma(p, esc(centro, -1)), z = pe(v, d), s = D / (D - z); return { x: w / 2 + k * s * pe(v, dir), y: h / 2 - k * s * pe(v, cima), z, s: k * s }; };
     }
+    // cor "#rrggbb" clareada (t > 0) ou escurecida (t < 0)
+    function tom(hex, t) {
+      const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+      if (!m) return hex;
+      const n = parseInt(m[1], 16);
+      return `rgb(${[n >> 16, (n >> 8) & 255, n & 255].map((v) => Math.round(t > 0 ? v + (255 - v) * t : v * (1 + t))).join(",")})`;
+    }
+    // contorno de uma cápsula (membro afinando de ra para rb, em px); nova = começa outro caminho
+    function capsula(g, a, b, ra, rb, nova = true) {
+      const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy);
+      if (nova) g.beginPath();
+      if (L < Math.abs(ra - rb) + 0.5) { const r = Math.max(ra, rb), c = ra > rb ? a : b; g.moveTo(c.x + r, c.y); g.arc(c.x, c.y, r, 0, 2 * Math.PI); return { nx: 0, ny: -1 }; }
+      const nx = -dy / L, ny = dx / L, th = Math.atan2(ny, nx);
+      g.moveTo(a.x + nx * ra, a.y + ny * ra); g.lineTo(b.x + nx * rb, b.y + ny * rb);
+      g.arc(b.x, b.y, rb, th, th - Math.PI, true);
+      g.lineTo(a.x - nx * ra, a.y - ny * ra);
+      g.arc(a.x, a.y, ra, th + Math.PI, th, true);
+      g.closePath();
+      return { nx, ny };
+    }
+    // sombreamento cilíndrico, com a luz vindo de cima
+    function gradiente(g, m, nx, ny, r, base) {
+      if (ny > 0) { nx = -nx; ny = -ny; }
+      const gr = g.createLinearGradient(m.x + nx * r, m.y + ny * r, m.x - nx * r, m.y - ny * r);
+      gr.addColorStop(0, tom(base, 0.5)); gr.addColorStop(0.3, tom(base, 0.12)); gr.addColorStop(1, tom(base, -0.38));
+      return gr;
+    }
+    // raios (fração da altura) na ponta proximal e na distal de cada membro
+    const RAIO = { braco: [0.031, 0.025], antebraco: [0.024, 0.018], mao: [0.016, 0.021], coxa: [0.05, 0.033], perna: [0.033, 0.021], pe: [0.019, 0.023] };
+    const tipoSeg = (id) => id.replace(/_[de]$/, "");
     function desenhar() {
       requestAnimationFrame(desenhar);
       if (sec.hidden) return;
@@ -524,31 +597,150 @@
       if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
       const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
       const H = rast.altura, pr = camera(w, h, H), { O, estado } = rast.orientacoes(agora()), P = cinematica(O, H);
-      // chão e a frente da pessoa
+      const pele = cor("--corpo-pele"), texto = cor("--text-primary"), fundo = cor("--surface-1"), destaque = cor("--accent");
+      const corDe = (id) => { const a = rast.assoc[id]; return a ? cor(CORES[a.cor % CORES.length]) : pele; };
+      const pendente = (id) => !!rast.assoc[id] && estado[id] !== "ok";
+      g.lineCap = "round"; g.lineJoin = "round";
+
+      // chão: disco, grade discreta e a seta da frente
+      g.beginPath();
+      for (let i = 0; i <= 48; i++) { const t = (i / 48) * 2 * Math.PI, p = pr([0.55 * H * Math.cos(t), 0.55 * H * Math.sin(t), 0]); i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y); }
+      g.fillStyle = cor("--grid"); g.globalAlpha = 0.45; g.fill(); g.globalAlpha = 1;
       g.strokeStyle = cor("--grid"); g.lineWidth = 1;
       for (let i = -6; i <= 6; i++) for (const [a, b] of [[[i * 0.1 * H, -0.6 * H, 0], [i * 0.1 * H, 0.6 * H, 0]], [[-0.6 * H, i * 0.1 * H, 0], [0.6 * H, i * 0.1 * H, 0]]]) {
         const p1 = pr(a), p2 = pr(b); g.beginPath(); g.moveTo(p1.x, p1.y); g.lineTo(p2.x, p2.y); g.stroke();
       }
-      const f0 = pr([0.25 * H, 0, 0]), f1 = pr([0.45 * H, 0, 0]);
-      g.strokeStyle = cor("--axis"); g.lineWidth = 2; g.beginPath(); g.moveTo(f0.x, f0.y); g.lineTo(f1.x, f1.y); g.stroke();
-      g.fillStyle = cor("--text-secondary"); g.font = "11px system-ui"; g.fillText("frente", f1.x + 4, f1.y);
-      // segmentos, do mais distante ao mais próximo
-      const itens = Object.entries(P).map(([id, [a, b]]) => ({ id, a: pr(a), b: pr(b) })).sort((x, y) => (x.a.z + x.b.z) - (y.a.z + y.b.z));
-      alvos = itens.filter((it) => SEG[it.id]);
-      for (const it of itens) {
-        const a = rast.assoc[it.id], st = estado[it.id], larg = Math.max(3, 0.04 * H * (it.a.s + it.b.s) / 2);
-        g.lineCap = "round";
-        if (it.id === sel) { g.strokeStyle = cor("--text-primary"); g.globalAlpha = 0.35; g.lineWidth = larg + 8; g.setLineDash([]); g.beginPath(); g.moveTo(it.a.x, it.a.y); g.lineTo(it.b.x, it.b.y); g.stroke(); g.globalAlpha = 1; }
-        g.strokeStyle = a ? cor(CORES[a.cor % CORES.length]) : cor("--axis");
-        g.setLineDash(a && st !== "ok" ? [6, 6] : []);
-        g.lineWidth = larg; g.beginPath(); g.moveTo(it.a.x, it.a.y); g.lineTo(it.b.x, it.b.y); g.stroke();
-        if (it.id === "cabeca") { g.setLineDash([]); g.lineWidth = 2; g.fillStyle = cor("--surface-1"); g.beginPath(); g.arc(it.b.x, it.b.y, 0.06 * H * it.b.s, 0, 2 * Math.PI); g.fill(); g.stroke(); }
+      const f0 = pr([0.3 * H, 0, 0]), f1 = pr([0.5 * H, 0, 0]), fa = pr([0.44 * H, 0.035 * H, 0]), fb = pr([0.44 * H, -0.035 * H, 0]);
+      g.strokeStyle = cor("--text-secondary"); g.fillStyle = cor("--text-secondary"); g.lineWidth = 2.5;
+      g.beginPath(); g.moveTo(f0.x, f0.y); g.lineTo(f1.x, f1.y); g.stroke();
+      g.beginPath(); g.moveTo(f1.x, f1.y); g.lineTo(fa.x, fa.y); g.lineTo(fb.x, fb.y); g.closePath(); g.fill();
+      g.font = "12px system-ui"; g.fillText("frente", f1.x + 6, f1.y + 4);
+
+      // pontos do tronco: ombros, cintura e quadris
+      const pelveC = P.tronco[0], pesc = P.tronco[1];
+      const cint = (l) => soma(pelveC, mv(O.tronco, [0, 0.1 * H, 0.085 * H * l]));
+      const troncoPts = [P.ombro_d[1], P.ombro_e[1], cint(-1), P.pelve[0], P.pelve[1], cint(1)];
+      const rTronco = 0.035 * H;
+
+      // sombra no chão (tudo num caminho só, para não escurecer onde se sobrepõe)
+      const chao = (p) => pr([p[0], p[1], 0]);
+      g.beginPath();
+      for (const [id, [a, b]] of Object.entries(P)) {
+        const r = RAIO[tipoSeg(id)];
+        if (r) { const A = chao(a), Bp = chao(b); capsula(g, A, Bp, r[0] * H * A.s, r[1] * H * Bp.s, false); }
       }
-      g.setLineDash([]);
-      g.font = "11px system-ui"; g.fillStyle = cor("--text-primary");
-      for (const it of alvos) {
-        const a = rast.assoc[it.id];
-        if (a) g.fillText(rast.nome(a.id), (it.a.x + it.b.x) / 2 + 8, (it.a.y + it.b.y) / 2);
+      const ts = troncoPts.map(chao); g.moveTo(ts[0].x, ts[0].y); for (const p of ts.slice(1)) g.lineTo(p.x, p.y); g.closePath();
+      g.fillStyle = texto; g.globalAlpha = 0.09; g.fill(); g.globalAlpha = 1;
+
+      // peças do corpo, desenhadas da mais distante para a mais próxima
+      const pecas = [];
+      const contorno = (id, base) => {
+        if (id === sel) { g.save(); g.shadowColor = destaque; g.shadowBlur = 10; g.strokeStyle = destaque; g.lineWidth = 3; g.stroke(); g.restore(); }
+        else { g.strokeStyle = tom(base, -0.45); g.globalAlpha = 0.55; g.lineWidth = 1; g.stroke(); g.globalAlpha = 1; }
+        if (pendente(id)) { g.setLineDash([5, 4]); g.strokeStyle = base; g.lineWidth = 2; g.stroke(); g.setLineDash([]); }
+      };
+      const tira = (id, a, b, ra, rb) => {   // a pulseira: uma tira escura com o módulo por cima
+        if (!rast.assoc[id]) return;
+        const base = corDe(id), lerp = (u) => ({ x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u }), r = (ra + rb) / 2;
+        capsula(g, lerp(0.5), lerp(0.62), r * 1.15, r * 1.15); g.fillStyle = tom(base, -0.35); g.fill();
+        const m = lerp(0.56), lado = Math.max(5, r * 0.95);
+        g.fillStyle = tom(base, 0.15); g.strokeStyle = fundo; g.lineWidth = 1.5;
+        g.beginPath(); g.roundRect(m.x - lado, m.y - lado * 0.8, 2 * lado, 1.6 * lado, 3); g.fill(); g.stroke();
+      };
+      for (const [id, [a3, b3]] of Object.entries(P)) {
+        const r = RAIO[tipoSeg(id)];
+        if (!r) continue;
+        const a = pr(a3), b = pr(b3);
+        pecas.push({ z: (a.z + b.z) / 2, f: () => {
+          const base = corDe(id), ra = Math.max(2.5, r[0] * H * a.s), rb = Math.max(2, r[1] * H * b.s);
+          g.globalAlpha = pendente(id) ? 0.55 : 1;
+          const { nx, ny } = capsula(g, a, b, ra, rb);
+          g.fillStyle = gradiente(g, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, nx, ny, Math.max(ra, rb), base); g.fill();
+          g.globalAlpha = 1; contorno(id, base);
+          // articulação na ponta proximal
+          g.beginPath(); g.arc(a.x, a.y, ra * 0.55, 0, 2 * Math.PI); g.fillStyle = tom(base, -0.18); g.globalAlpha = 0.6; g.fill(); g.globalAlpha = 1;
+          tira(id, a, b, ra, rb);
+        } });
+      }
+      // tronco (com a pelve por baixo) e pescoço
+      const tp = troncoPts.map(pr), zT = tp.reduce((s0, p) => s0 + p.z, 0) / tp.length;
+      pecas.push({ z: zT, f: () => {
+        const base = corDe("tronco"), largura = rTronco * 2 * pr(pesc).s;
+        const pc = pr(pelveC);
+        // pelve
+        const q0 = pr(P.pelve[0]), q1 = pr(P.pelve[1]), rp = 0.05 * H * pc.s, bp = corDe("pelve");
+        g.globalAlpha = pendente("pelve") ? 0.55 : 1;
+        const np = capsula(g, q0, q1, rp, rp); g.fillStyle = gradiente(g, pc, np.nx, np.ny, rp, bp); g.fill();
+        g.globalAlpha = 1; contorno("pelve", bp);
+        // tórax
+        g.beginPath(); g.moveTo(tp[0].x, tp[0].y); for (const p of tp.slice(1)) g.lineTo(p.x, p.y); g.closePath();
+        const gr = g.createLinearGradient(tp[1].x, tp[1].y, tp[0].x, tp[0].y);
+        gr.addColorStop(0, tom(base, -0.12)); gr.addColorStop(0.45, tom(base, 0.22)); gr.addColorStop(1, tom(base, -0.3));
+        g.globalAlpha = pendente("tronco") ? 0.55 : 1;
+        g.fillStyle = gr; g.strokeStyle = gr; g.lineWidth = largura; g.fill(); g.stroke();
+        g.globalAlpha = 1;
+        g.lineWidth = 1; g.beginPath(); g.moveTo(tp[0].x, tp[0].y); for (const p of tp.slice(1)) g.lineTo(p.x, p.y); g.closePath();
+        if ("tronco" === sel) { g.save(); g.shadowColor = destaque; g.shadowBlur = 10; g.strokeStyle = destaque; g.lineWidth = largura + 4; g.globalAlpha = 0.5; g.stroke(); g.restore(); }
+        if (pendente("tronco")) { g.setLineDash([5, 4]); g.strokeStyle = base; g.lineWidth = 2; g.stroke(); g.setLineDash([]); }
+        // linha do esterno: mostra o giro do tronco
+        const est0 = pr(soma(pelveC, mv(O.tronco, [0.045 * H, 0.12 * H, 0]))), est1 = pr(soma(pelveC, mv(O.tronco, [0.05 * H, 0.26 * H, 0])));
+        if ((est0.z + est1.z) / 2 > zT) { g.strokeStyle = tom(base, -0.3); g.globalAlpha = 0.5; g.lineWidth = 1.5; g.beginPath(); g.moveTo(est0.x, est0.y); g.lineTo(est1.x, est1.y); g.stroke(); g.globalAlpha = 1; }
+        if (rast.assoc.tronco) {
+          const m = pr(soma(pelveC, mv(O.tronco, [0.06 * H, 0.2 * H, 0]))), lado = Math.max(6, 0.022 * H * m.s);
+          g.fillStyle = tom(base, 0.15); g.strokeStyle = fundo; g.lineWidth = 1.5; g.beginPath(); g.roundRect(m.x - lado, m.y - lado * 0.8, 2 * lado, 1.6 * lado, 3); g.fill(); g.stroke();
+        }
+        if (rast.assoc.pelve) {
+          const m = pr(soma(pelveC, mv(O.pelve, [0.06 * H, 0, 0]))), lado = Math.max(6, 0.022 * H * m.s);
+          g.fillStyle = tom(bp, 0.15); g.strokeStyle = fundo; g.lineWidth = 1.5; g.beginPath(); g.roundRect(m.x - lado, m.y - lado * 0.8, 2 * lado, 1.6 * lado, 3); g.fill(); g.stroke();
+        }
+      } });
+      // cabeça, com rosto voltado para a frente dela
+      {
+        const C3 = soma(P.cabeca[0], esc(soma(P.cabeca[1], esc(P.cabeca[0], -1)), 0.62)), c = pr(C3), R = 0.062 * H;
+        const n0 = pr(P.cabeca[0]), n1 = pr(soma(P.cabeca[0], mv(O.cabeca, [0, 0.04 * H, 0])));
+        pecas.push({ z: c.z, f: () => {
+          const base = corDe("cabeca"), r = R * c.s;
+          g.globalAlpha = pendente("cabeca") ? 0.55 : 1;
+          capsula(g, n0, n1, 0.022 * H * n0.s, 0.02 * H * n1.s); g.fillStyle = tom(pele, -0.12); g.fill();
+          g.beginPath(); g.arc(c.x, c.y, r, 0, 2 * Math.PI);
+          const gr = g.createRadialGradient(c.x - r * 0.35, c.y - r * 0.4, r * 0.1, c.x, c.y, r);
+          gr.addColorStop(0, tom(base, 0.55)); gr.addColorStop(0.6, base); gr.addColorStop(1, tom(base, -0.35));
+          g.fillStyle = gr; g.fill(); g.globalAlpha = 1; contorno("cabeca", base);
+          const ponto = (v) => pr(soma(C3, mv(O.cabeca, esc(v, H))));
+          const tinta = tom(base, -0.6);
+          for (const l of [-1, 1]) {
+            const o = ponto([0.052, 0.012, 0.022 * l]);
+            if (o.z > c.z + 0.2 * R) { g.fillStyle = tinta; g.beginPath(); g.arc(o.x, o.y, Math.max(1.5, 0.006 * H * o.s), 0, 2 * Math.PI); g.fill(); }
+          }
+          const na = ponto([0.062, 0, 0]);
+          if (na.z > c.z) { g.fillStyle = tom(base, -0.25); g.beginPath(); g.arc(na.x, na.y, Math.max(2, 0.009 * H * na.s), 0, 2 * Math.PI); g.fill(); }
+          const b0 = ponto([0.05, -0.026, -0.014]), b1 = ponto([0.05, -0.026, 0.014]);
+          if ((b0.z + b1.z) / 2 > c.z + 0.2 * R) { g.strokeStyle = tinta; g.lineWidth = 1.5; g.beginPath(); g.moveTo(b0.x, b0.y); g.lineTo(b1.x, b1.y); g.stroke(); }
+        } });
+      }
+      pecas.sort((x, y) => x.z - y.z);
+      for (const p of pecas) p.f();
+
+      // etiquetas das pulseiras, com linha até o segmento, sem sobreposição
+      alvos = Object.entries(P).filter(([id]) => SEG[id]).map(([id, [a, b]]) => ({ id, a: pr(a), b: pr(b) }));
+      const etq = alvos.filter((it) => rast.assoc[it.id]).map((it) => {
+        const m = { x: (it.a.x + it.b.x) / 2, y: (it.a.y + it.b.y) / 2 }, dir = m.x >= w / 2;
+        return { it, m, dir, y: m.y, txt: rast.nome(rast.assoc[it.id].id) + (pendente(it.id) ? " · calibrar" : "") };
+      });
+      g.font = "12px system-ui";
+      for (const dir of [true, false]) {
+        const lado = etq.filter((e) => e.dir === dir).sort((p, q2) => p.y - q2.y);
+        for (let i = 1; i < lado.length; i++) lado[i].y = Math.max(lado[i].y, lado[i - 1].y + 26);
+        for (const e of lado) {
+          const tw = g.measureText(e.txt).width, bw = tw + 30, bh = 22;
+          const x = dir ? Math.min(w - bw - 6, Math.max(e.m.x + 0.09 * H * e.it.a.s, w / 2 + 0.17 * H * e.it.a.s)) : Math.max(6, Math.min(e.m.x - 0.09 * H * e.it.a.s, w / 2 - 0.17 * H * e.it.a.s) - bw);
+          const ax = dir ? x : x + bw, base = corDe(e.it.id);
+          g.strokeStyle = cor("--text-secondary"); g.lineWidth = 1; g.beginPath(); g.moveTo(e.m.x, e.m.y); g.lineTo(ax, e.y); g.stroke();
+          g.beginPath(); g.arc(e.m.x, e.m.y, 2.5, 0, 2 * Math.PI); g.fillStyle = cor("--text-secondary"); g.fill();
+          g.beginPath(); g.roundRect(x, e.y - bh / 2, bw, bh, 11); g.fillStyle = fundo; g.fill(); g.strokeStyle = base; g.lineWidth = 1.5; g.stroke();
+          g.beginPath(); g.arc(x + 12, e.y, 4.5, 0, 2 * Math.PI); g.fillStyle = base; g.fill();
+          g.fillStyle = texto; g.textBaseline = "middle"; g.fillText(e.txt, x + 22, e.y + 0.5); g.textBaseline = "alphabetic";
+        }
       }
     }
     requestAnimationFrame(desenhar);
@@ -563,7 +755,7 @@
       const a = arrasto; arrasto = null;
       if (!a || a.moveu) return;
       const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-      let melhor = null, dmin = 16;
+      let melhor = null, dmin = 22;
       for (const it of alvos) {
         const vx = it.b.x - it.a.x, vy = it.b.y - it.a.y, L = vx * vx + vy * vy || 1;
         const u = Math.max(0, Math.min(1, ((x - it.a.x) * vx + (y - it.a.y) * vy) / L));
