@@ -101,12 +101,6 @@
     ]),
   ];
 
-  // Componentes de zxy(paiᵀ·filho) que a articulação não faz (Z flexão, X desvio lateral, Y rotação longa):
-  // se aparecem, é erro de rumo entre as duas pulseiras, e a correção entre pulseiras os usa para estimá-lo.
-  const PROIBIDOS = { cotovelo: [1], punho: [2], joelho: [1, 2], tornozelo: [1, 2] };
-  const COOP_TAU = 2;          // s: constante de tempo da correção entre pulseiras
-  const COOP_OBS_MIN = 0.3;    // °/°: sensibilidade mínima do desvio ao rumo para corrigir
-
   // proporções médias em fração da altura (tabelas antropométricas usuais, p. ex. Winter)
   function cinematica(O, H) {
     const P = {}, pelve = [0, 0, 0.53 * H];
@@ -133,11 +127,9 @@
       const c = lerCfg();
       this.altura = c.altura >= 1 && c.altura <= 2.4 ? c.altura : 1.70;
       this.assoc = c.assoc && typeof c.assoc === "object" ? c.assoc : {};   // segmento -> {id, cor}
-      this.cooperar = c.cooperar !== false;   // correção entre pulseiras pela articulação (padrão: ligada)
       this.cal = null; this.alin = {}; this.buf = {}; this.ult = {}; this.pulseiras = []; this.rec = null; this.eventos = [];
-      this.coop = {};   // articulação -> {d: correção de rumo do filho (°), obs, t}
     }
-    salvar() { localStorage.setItem(CHAVE, JSON.stringify({ altura: this.altura, assoc: this.assoc, cooperar: this.cooperar })); }
+    salvar() { localStorage.setItem(CHAVE, JSON.stringify({ altura: this.altura, assoc: this.assoc })); }
     associar(seg, id) {
       const antiga = Object.values(this.assoc).find((a) => a.id === id);
       for (const [s, a] of Object.entries(this.assoc)) if (s === seg || (id && a.id === id)) delete this.assoc[s];
@@ -177,32 +169,8 @@
         estado[s.id] = !a ? "livre" : !this.conectada(a.id) || !u || agora - u.chegada > 1.5 ? "sem dados"
           : !c ? "sem calibração" : c.conexao !== u.conexao ? "recalibrar" : this.cal.frente !== "medida" ? "sem frente" : "ok";
         O[s.id] = estado[s.id] === "ok" ? mm(P, mm(u.R, c.M)) : s.pai ? O[s.pai] : B;
-        // os segmentos vêm em ordem (pai antes do filho): o filho é corrigido em relação ao pai já corrigido
-        const j = ARTICULACOES.find((x) => x.filho === s.id);
-        if (this.cooperar && j && PROIBIDOS[j.tipo] && estado[s.id] === "ok" && estado[j.pai] === "ok") O[s.id] = this.corrigir(j, O[j.pai], O[s.id], agora);
       }
       return { O, estado };
-    }
-    // Correção entre pulseiras: sem magnetômetro, o rumo de cada pulseira deriva por conta própria. Numa
-    // articulação com graus proibidos (o cotovelo não tem desvio lateral, o joelho só flexiona), a deriva
-    // relativa aparece nesses graus. Procura o giro d do filho em torno da vertical que os zera (um passo de
-    // Gauss-Newton por amostra, com derivada numérica) e o aplica aos poucos (COOP_TAU). Só corrige quando
-    // dá para observar: com o membro pendurado, um erro de rumo vira rotação longa (permitida) e não aparece.
-    corrigir(j, P, F, agora) {
-      const st = this.coop[j.id] || (this.coop[j.id] = { d: 0, obs: 0, t: agora });
-      const dt = Math.min(0.5, Math.max(0, agora - st.t)); st.t = agora;
-      const idx = PROIBIDOS[j.tipo], Pt = tr(P);
-      const e = (d) => { const v = zxy(mm(Pt, mm(Rz(d * RAD), F))); return { v, p: idx.map((i) => v[i]) }; };
-      const e0 = e(st.d), ep = e(st.d + 1).p, em = e(st.d - 1).p;
-      const J = ep.map((x, i) => (((x - em[i] + 540) % 360) - 180) / 2);
-      const n2 = J.reduce((a, x) => a + x * x, 0);
-      st.obs = Math.sqrt(n2);
-      if (dt > 0 && st.obs > COOP_OBS_MIN && Math.abs(e0.v[1]) < 70) {   // longe da singularidade da sequência zxy
-        const passo = Math.max(-10, Math.min(10, -J.reduce((a, x, i) => a + x * e0.p[i], 0) / n2));
-        const ganho = (1 - Math.exp(-dt / COOP_TAU)) * Math.min(1, (st.obs - COOP_OBS_MIN) / 0.4);
-        st.d = ((st.d + ganho * passo + 540) % 360) - 180;
-      }
-      return mm(Rz(st.d * RAD), F);
     }
     angulos(O, estado) {
       return ARTICULACOES.filter((j) => estado[j.filho] === "ok").map((j) => {
@@ -240,7 +208,6 @@
         this.alin[id] = { yaw: y, conexao: this.ult[id].conexao };
         this.ult[id].R = mm(Rz(-y * RAD), Rb); this.buf[id] = [];
       }
-      this.coop = {};
       this.evento("mesa: rumos alinhados");
       if (this.cal) { this.cal = null; this.evento("calibração de postura descartada (rumos realinhados)"); }
       return desv;
@@ -248,7 +215,7 @@
     calibrar(caps) {
       // a frente é obrigatória (passo 3): sem ela, abdução pode virar flexão, se a pessoa não estiver
       // de frente para a direção das pulseiras na mesa (visto pelo usuário em 21/12/2026)
-      this.cal = { psi: 0, frente: "pendente", quando: Date.now(), sensores: {} }; this.coop = {};
+      this.cal = { psi: 0, frente: "pendente", quando: Date.now(), sensores: {} };
       for (const [id, Rcal] of Object.entries(caps)) this.cal.sensores[id] = { Rcal, conexao: this.ult[id].conexao };
       this.recalcular();
       this.evento(`postura N calibrada (${Object.keys(caps).length} pulseira(s)); falta medir a frente`);
@@ -315,7 +282,7 @@
       const r = this.rec; this.rec = null;
       if (!r) return [];
       const cab1 = ["t", ...r.segs.flatMap((s) => [`${s}_ok`, `${s}_qw`, `${s}_qx`, `${s}_qy`, `${s}_qz`])];
-      const cab2 = ["t", ...r.arts.flatMap((j) => [...TIPOS[j.tipo].chaves.map((k) => `${j.id}_${k}`), `${j.id}_parcial`, ...(PROIBIDOS[j.tipo] ? [`${j.id}_corr_rumo`] : [])])];
+      const cab2 = ["t", ...r.arts.flatMap((j) => [...TIPOS[j.tipo].chaves.map((k) => `${j.id}_${k}`), `${j.id}_parcial`])];
       const assoc = Object.entries(this.assoc).map(([s, a]) => `${SEG[s].nome} = ${this.nome(a.id)} (${a.id})`);
       const leia = [
         `Aba Corpo do painel BSN: gravação iniciada em ${r.inicio.toLocaleString("pt-BR")}.`, "",
@@ -330,8 +297,6 @@
         "  Sinais: flexão +; abdução +; rotação interna +; pronação +; desvio radial +; inclinação à direita +;",
         "  rotação à esquerda +; dorsiflexão +. _parcial = 1: o segmento proximal não tem pulseira e foi suposto",
         "  parado na postura N.",
-        this.cooperar ? "Correção entre pulseiras ligada: _corr_rumo = giro (°) em torno da vertical aplicado à pulseira do segmento distal para zerar o que a articulação não faz (cotovelo: desvio lateral; punho: rotação; joelho e tornozelo: tudo além da flexão). Só muda quando o movimento deixa o erro visível."
-          : "Correção entre pulseiras desligada.",
         "Limitação: sem magnetômetro, o rumo de cada pulseira deriva; ângulos que dependem do rumo relativo",
         "  (rotação do ombro, abdução) pioram com o tempo desde a calibração.", "",
         "Eventos:", ...this.eventos.slice(-20).map((e) => "  " + e), "",
@@ -350,8 +315,7 @@
       r.seg.push([t, ...r.segs.flatMap((s) => estado[s] === "ok" ? [1, ...quat(O[s]).map((x) => x.toFixed(5))] : [0, "", "", "", ""])].join(","));
       const ang = Object.fromEntries(this.angulos(O, estado).map((a) => [a.j.id, a]));
       r.ang.push([t, ...r.arts.flatMap((j) => { const a = ang[j.id], n = TIPOS[j.tipo].chaves.length;
-        const cr = PROIBIDOS[j.tipo] ? [this.cooperar && this.coop[j.id] ? this.coop[j.id].d.toFixed(2) : ""] : [];
-        return a ? [...a.vals.map((x) => x.toFixed(2)), a.parcial ? 1 : 0, ...cr] : Array(n + 1 + cr.length).fill(""); })].join(","));
+        return a ? [...a.vals.map((x) => x.toFixed(2)), a.parcial ? 1 : 0] : Array(n + 1).fill(""); })].join(","));
     }
   }
 
@@ -416,8 +380,7 @@
     <div class="topo"><h2>Corpo</h2><span class="spacer"></span>
       <label class="muted">Vista <select class="c-vista"><option value="persp">perspectiva</option><option value="frente">de frente</option>
         <option value="lado">de lado (direito)</option><option value="cima">de cima</option></select></label>
-      <label class="muted">Altura <input class="c-altura" type="number" min="1" max="2.4" step="0.01" style="width:72px"> m</label>
-      <label class="muted" title="Ligado: a pulseira de cima ajuda a de baixo. O cotovelo não tem desvio lateral e o joelho só flexiona; se a medida mostrar esses movimentos, é o rumo de uma pulseira que derivou, e o painel o corrige aos poucos. Só corrige quando o movimento deixa o erro visível."><input type="checkbox" class="c-coop"> Correção entre pulseiras</label></div>
+      <label class="muted">Altura <input class="c-altura" type="number" min="1" max="2.4" step="0.01" style="width:72px"> m</label></div>
     <canvas class="c-tela" role="img" aria-label="Esqueleto: clique num segmento para escolher a pulseira dele"></canvas>
     <div class="muted">Arraste para girar a vista. Clique num segmento para escolher a pulseira dele. Linha tracejada: segmento com pulseira, mas ainda sem a calibração completa (postura e frente).</div>
   </div>
@@ -486,8 +449,6 @@
 
     // ------------------------------------------------ escolha das pulseiras
     q(".c-altura").value = rast.altura.toFixed(2);
-    q(".c-coop").checked = rast.cooperar;
-    q(".c-coop").onchange = (e) => { rast.cooperar = e.target.checked; rast.coop = {}; rast.salvar(); rast.evento(`correção entre pulseiras ${rast.cooperar ? "ligada" : "desligada"}`); };
     q(".c-altura").onchange = (e) => { const h = parseFloat(e.target.value); if (h >= 1 && h <= 2.4) { rast.altura = h; rast.salvar(); } else e.target.value = rast.altura.toFixed(2); };
     q(".c-vista").onchange = (e) => { [az, el] = VISTAS[e.target.value]; };
     q(".c-seg").append(...SEGMENTOS.map((s) => new Option(s.nome, s.id)));
@@ -631,11 +592,7 @@
       }
       q(".c-frente-st").textContent = !c ? "Depois da postura." : c.frente === "medida" ? `Medida: ${fmt(c.psi, 0)}° em relação à mesa.` : "Falta medir: os ângulos aparecem depois deste passo.";
       const ang = rast.angulos(O, estado), tg = q(".c-ang"); tg.replaceChildren();
-      for (const a of ang) {
-        const k = rast.cooperar && PROIBIDOS[a.j.tipo] && !a.parcial ? rast.coop[a.j.id] : null;
-        linha(tg, [a.j.nome + (a.parcial ? " *" : ""), a.t.nomes.map((n, i) => `${n} ${fmt(a.vals[i])}°`).join(" · ") +
-          (k ? ` · rumo corrigido ${fmt(k.d, 0)}°${k.obs > COOP_OBS_MIN ? "" : " (esperando movimento)"}` : "")]);
-      }
+      for (const a of ang) linha(tg, [a.j.nome + (a.parcial ? " *" : ""), a.t.nomes.map((n, i) => `${n} ${fmt(a.vals[i])}°`).join(" · ")]);
       if (!ang.length) linha(tg, [c ? "Aparecem depois de medir a frente (passo 3)." : "Aparecem depois da calibração de postura e da frente."]);
       q(".c-ang-nota").textContent = (ang.some((a) => a.parcial) ? "* Segmento de referência sem pulseira: suposto parado na postura N. " : "") +
         (c ? "Sem magnetômetro, o rumo de cada pulseira deriva: se os segmentos parados se desalinharem, calibre a postura de novo." : "");
