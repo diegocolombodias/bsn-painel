@@ -110,6 +110,7 @@
     ]),
   ];
   const ART_DO = Object.fromEntries(ARTICULACOES.map((j) => [j.filho, j]));
+  const LIMITE_DISCORDANCIA = 20;   // ° entre as frentes das pulseiras acima do qual o passo 3 corrige a mesa
   // segmentos que dão a frente no passo 3 e o sentido do giro (+: braço ou coxa erguidos à frente; -: tronco inclinado)
   const SINAL_FRENTE = { braco_d: 1, antebraco_d: 1, mao_d: 1, braco_e: 1, antebraco_e: 1, mao_e: 1, coxa_d: 1, coxa_e: 1, tronco: -1, pelve: -1 };
 
@@ -182,7 +183,7 @@
         const a = this.assoc[s.id], u = a && this.ult[a.id], c = a && this.cal && this.cal.sensores[a.id];
         estado[s.id] = !a ? "livre" : !this.conectada(a.id) || !u || agora - u.chegada > 1.5 ? "sem dados"
           : !c ? "sem calibração" : c.conexao !== u.conexao ? "recalibrar" : this.cal.frente !== "medida" ? "sem frente" : "ok";
-        O[s.id] = estado[s.id] === "ok" ? mm(Rz(-this.cal.psi * RAD), mm(u.R, c.M)) : s.pai ? O[s.pai] : B;
+        O[s.id] = estado[s.id] === "ok" ? mm(Rz(-this.psiDe(c) * RAD), mm(u.R, c.M)) : s.pai ? O[s.pai] : B;
         const j = ART_DO[s.id];
         if (this.restrito && j && estado[s.id] === "ok" && estado[j.pai] === "ok") {
           O[s.id] = mm(O[j.pai], restringir(TIPOS[j.tipo], mm(tr(O[j.pai]), O[s.id])));
@@ -220,6 +221,8 @@
         if (Math.abs(Rbruto[2][2]) < 0.94) throw new Error(`${this.nome(id)} não está deitada (inclinação de ${(Math.acos(lim1(Math.abs(Rbruto[2][2]))) * DEG).toFixed(0)}°)`);
         desv.push([id, rumo(Rbruto), Rbruto]);
       }
+      const viradas = desv.filter(([, , Rb]) => Math.sign(Rb[2][2]) !== Math.sign(desv[0][2][2][2]));
+      if (viradas.length) throw new Error(`${viradas.map(([id]) => this.nome(id)).join(", ")} com a outra face para cima: deite todas com a mesma face para cima`);
       for (const [id, y, Rb] of desv) {
         this.alin[id] = { yaw: y, conexao: this.ult[id].conexao };
         this.ult[id].R = mm(Rz(-y * RAD), Rb); this.buf[id] = [];
@@ -232,13 +235,14 @@
       // a frente é obrigatória (passo 3): sem ela, abdução pode virar flexão, se a pessoa não estiver
       // de frente para a direção das pulseiras na mesa (visto pelo usuário em 21/12/2026)
       this.cal = { psi: 0, frente: "pendente", quando: Date.now(), sensores: {} };
-      for (const [id, Rcal] of Object.entries(caps)) this.cal.sensores[id] = { Rcal, conexao: this.ult[id].conexao };
+      // psi: frente própria da pulseira, preenchida só se o passo 3 precisar corrigir a mesa (null = a comum)
+      for (const [id, Rcal] of Object.entries(caps)) this.cal.sensores[id] = { Rcal, conexao: this.ult[id].conexao, psi: null };
       this.recalcular();
       this.evento(`postura N calibrada (${Object.keys(caps).length} pulseira(s)); falta medir a frente`);
     }
+    psiDe(c) { return c.psi != null ? c.psi : this.cal.psi; }
     recalcular() {
-      const F = mm(Rz(this.cal.psi * RAD), B);
-      for (const c of Object.values(this.cal.sensores)) c.M = mm(tr(c.Rcal), F);
+      for (const c of Object.values(this.cal.sensores)) c.M = mm(tr(c.Rcal), mm(Rz(this.psiDe(c) * RAD), B));
     }
     // giro desde a postura N, das pulseiras que servem para achar a frente (membros superiores e tronco)
     giroFrente(caps) {
@@ -266,18 +270,29 @@
         const v = esc(mv(c.Rcal, vet(u0, u1)), -sinal), n = Math.hypot(v[0], v[1], v[2]);
         if (n < 1e-6) continue;
         const d = esc(v, 1 / n);
-        medidas.push({ id, peso: n, d, psi: Math.atan2(d[0], -d[1]) * DEG, incl: Math.asin(lim1(Math.abs(d[2]))) * DEG, ang });
+        // eixo fora da horizontal: pela rotação completa (pela gravidade ele é horizontal por construção)
+        const ex = eixoAngulo(mm(R, tr(c.Rcal))).eixo;
+        medidas.push({ id, c, peso: n, d, psi: Math.atan2(d[0], -d[1]) * DEG, incl: Math.asin(lim1(Math.abs(ex[2]))) * DEG, ang });
       }
       if (!medidas.length) return null;
       const sx = medidas.reduce((a, m) => a + m.peso * Math.cos(m.psi * RAD), 0), sy = medidas.reduce((a, m) => a + m.peso * Math.sin(m.psi * RAD), 0);
       this.cal.psi = Math.atan2(sy, sx) * DEG;
       const dif = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
       const discordancia = Math.max(...medidas.map((m) => dif(m.psi, this.cal.psi)));
+      // Pulseiras que discordam (> 20°) estavam com os rumos desalinhados (mesa com as pontas em sentidos
+      // diferentes, ou uma mexida depois): cada pulseira que girou passa a usar a frente que ela mesma mediu.
+      // As que não giraram (tronco sem inclinação, pernas) ficam com a comum, que nesse caso é duvidosa.
+      const corrigir = discordancia > LIMITE_DISCORDANCIA;
+      for (const c of Object.values(this.cal.sensores)) c.psi = null;
+      if (corrigir) for (const m of medidas) m.c.psi = m.psi;
+      this.cal.corrigida = corrigir;
       this.cal.frente = "medida"; this.cal.eixoVertical = Math.max(...medidas.map((m) => m.incl));
       this.cal.porPulseira = Object.fromEntries(medidas.map((m) => [m.id, m.psi]));
       this.recalcular();
       this.evento(`frente medida: ψ = ${this.cal.psi.toFixed(1)}°; ${medidas.map((m) => `${this.nome(m.id)} ${m.psi.toFixed(1)}° (giro ${m.ang.toFixed(0)}°, eixo ${m.incl.toFixed(1)}° fora da horizontal)`).join("; ")}`);
-      return { psi: this.cal.psi, inclinacao: this.cal.eixoVertical, n: medidas.length, discordancia };
+      if (corrigir) this.evento(`pulseiras discordavam em ${discordancia.toFixed(1)}°: cada uma usa a própria frente`);
+      const semPropria = corrigir ? Object.keys(this.cal.sensores).filter((id) => this.cal.sensores[id].psi == null) : [];
+      return { psi: this.cal.psi, inclinacao: this.cal.eixoVertical, n: medidas.length, discordancia, corrigida: corrigir, semPropria };
     }
     // alinhada na mesa nesta conexão
     alinhada(id) { const a = this.alin[id], u = this.ult[id]; return !!(a && u && a.conexao === u.conexao); }
@@ -410,8 +425,14 @@
       <ol class="c-passos">
         <li class="c-passo" data-p="mesa"><span class="c-num">1</span><div>
           <div class="c-tit">Mesa</div>
-          <p>Conecte as pulseiras deitadas na mesa, apontando para o mesmo lado, e não mexa durante os 30 s do LED branco.
+          <p>Conecte as pulseiras deitadas na mesa, <b>lado a lado e iguais</b>: a mesma face para cima e a mesma ponta
+            (por exemplo, o fecho) virada para o mesmo lado, encostadas numa borda reta. Não mexa durante os 30 s do LED branco.
             Clique: o painel espera completar os 30 s e alinha os rumos. Se alguma reconectar, volte-a para a mesa e repita.</p>
+          <svg class="c-fig c-fig-mesa" viewBox="0 0 190 64" role="img" aria-label="Duas pulseiras lado a lado, iguais, com as setas para o mesmo lado">
+            <path class="c-fig-borda" d="M8 58 H182"/>
+            <rect x="20" y="10" width="34" height="44" rx="8"/><rect x="66" y="10" width="34" height="44" rx="8"/>
+            <path class="c-fig-braco" d="M37 46 V20 M31 26 L37 18 L43 26 M83 46 V20 M77 26 L83 18 L89 26"/>
+            <text x="112" y="20">iguais,</text><text x="112" y="34">mesma ponta</text><text x="112" y="48">para cá</text></svg>
           <button class="c-btn c-mesa">Alinhar na mesa</button>
           <div class="muted c-st c-mesa-st"></div></div></li>
         <li class="c-passo" data-p="postura"><span class="c-num">2</span><div>
@@ -554,10 +575,12 @@
       const r = rast.frente(rast.capturar(ids, agora()));
       if (!r) throw new Error("nenhuma pulseira de braço ou de tronco girou o bastante");
       msg(`✓ Frente medida com ${r.n} pulseira(s). Pode baixar os braços: os ângulos já aparecem.` +
-        (r.discordancia > 15 ? ` Atenção: as pulseiras discordam em ${fmt(r.discordancia, 0)}° sobre a frente; confira se foram alinhadas na mesa e se os braços subiram pela frente, e repita.` : "") +
+        (r.corrigida ? ` As pulseiras discordavam em ${fmt(r.discordancia, 0)}° sobre a frente: a mesa não ficou alinhada (pontas em sentidos diferentes?). Corrigi o rumo de cada uma pela frente que ela mediu.` +
+          (r.semPropria.length ? ` Sem correção (não giraram): ${r.semPropria.map((id) => rast.nome(id)).join(", ")}; para elas, refaça a mesa.` : "") :
+          r.discordancia > 10 ? ` As pulseiras discordaram em ${fmt(r.discordancia, 0)}° sobre a frente (aceitável).` : "") +
         (firme ? "" : " Os braços tremeram um pouco; se os ângulos parecerem estranhos, repita.") +
         (r.inclinacao > 20 ? ` Atenção: o eixo do movimento saiu ${fmt(r.inclinacao, 0)}° da horizontal; repita com os braços subindo bem à frente.` : ""),
-        r.inclinacao > 20 || r.discordancia > 15 ? "aviso" : "ok");
+        r.inclinacao > 20 || r.corrigida ? "aviso" : "ok");
     });
     q(".c-simular").onclick = () => {
       simT0 = Date.now();
@@ -583,7 +606,9 @@
       // mesa: rumo de cada pulseira deitada, relativo à primeira
       const ids = Object.values(rast.assoc).map((a) => a.id).filter((id) => rast.ult[id] && rast.conectada(id));
       const deit = ids.filter((id) => Math.abs(rast.ult[id].R[2][2]) > 0.94);
-      q(".c-mesa-st").textContent = !ids.length ? "" : deit.length < ids.length ? "Nem todas estão deitadas." :
+      const faceErrada = deit.filter((id) => Math.sign(rast.ult[id].R[2][2]) !== Math.sign(rast.ult[deit[0]].R[2][2]));
+      q(".c-mesa-st").textContent = !ids.length ? "" : deit.length < ids.length ? (rast.cal ? "" : "Nem todas estão deitadas.") :
+        faceErrada.length ? `${faceErrada.map((id) => rast.nome(id)).join(", ")} com a outra face para cima: vire para ficarem iguais.` :
         "Rumo relativo: " + deit.map((id) => `${rast.nome(id)} ${fmt(((rumo(rast.ult[id].R) - rumo(rast.ult[deit[0]].R) + 540) % 360) - 180)}°`).join(" · ");
       const c = rast.cal;
       q(".c-postura-st").textContent = c ? `Calibrada às ${new Date(c.quando).toLocaleTimeString("pt-BR")} (há ${fmt((Date.now() - c.quando) / 60000, 0)} min), ${Object.keys(c.sensores).length} pulseira(s).` : "Ainda não calibrada.";
@@ -595,7 +620,7 @@
         li.classList.toggle("feito", feito[p]); li.classList.toggle("atual", p === atual);
         li.querySelector(".c-num").textContent = feito[p] ? "✓" : { mesa: "1", postura: "2", frente: "3" }[p];
       }
-      q(".c-frente-st").textContent = !c ? "Depois da postura." : c.frente === "medida" ? `Medida: ${fmt(c.psi, 0)}° em relação à mesa (` + Object.entries(c.porPulseira || {}).map(([id, v]) => `${(SEG[rast.segmentoDe(id)] || { nome: id }).nome} ${fmt(v, 0)}°`).join(" · ") + ")." : "Falta medir: os ângulos aparecem depois deste passo.";
+      q(".c-frente-st").textContent = !c ? "Depois da postura." : c.frente === "medida" ? `Medida: ${fmt(c.psi, 0)}° em relação à mesa (` + Object.entries(c.porPulseira || {}).map(([id, v]) => `${(SEG[rast.segmentoDe(id)] || { nome: id }).nome} ${fmt(v, 0)}°`).join(" · ") + ")" + (c.corrigida ? "; cada pulseira com a própria frente (mesa corrigida)." : ".") : "Falta medir: os ângulos aparecem depois deste passo.";
       const ang = rast.angulos(O, estado), tg = q(".c-ang"); tg.replaceChildren();
       for (const a of ang) linha(tg, [a.j.nome + (a.parcial ? " *" : ""), a.t.nomes.map((n, i) => `${n} ${fmt(a.vals[i])}°`).join(" · ")]);
       if (!ang.length) linha(tg, [c ? "Aparecem depois de medir a frente (passo 3)." : "Aparecem depois da calibração de postura e da frente."]);
