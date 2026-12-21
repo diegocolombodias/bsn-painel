@@ -34,14 +34,15 @@
   const DISPONIVEIS = ["quat", "raw", "euler", "rotmat", "heading", "gravity"];
   const PADRAO = ["raw", "euler", "rotmat", "heading", "gravity"];
   // Modo rastreamento: só ângulos e acelerômetro/giroscópio, a ~52/divisor Hz, para caber várias
-  // pulseiras no mesmo adaptador. A preferência fica no navegador e vale para as próximas conexões.
+  // pulseiras no mesmo adaptador. A página sempre abre nele (decisão do usuário, 21/12/2026); o modo
+  // completo vale até recarregar. A taxa escolhida fica guardada no navegador.
   const FLUXOS_DO_MODO = { completo: PADRAO, rastreamento: ["raw", "euler"] };
   const DIV_RASTREIO = 2, CHAVE_MODO = "bsn_modo";
   const divValido = (n) => Number.isInteger(n) && n >= 1 && n <= DIV_MAX;
   const lerModo = () => {
     let m = {};
     try { m = JSON.parse(localStorage.getItem(CHAVE_MODO)) || {}; } catch { /* sem preferência guardada */ }
-    return { modo: m.modo in FLUXOS_DO_MODO ? m.modo : "completo", div: divValido(m.div) ? m.div : DIV_RASTREIO };
+    return { modo: "rastreamento", div: divValido(m.div) ? m.div : DIV_RASTREIO };
   };
   const salvarModo = (modo, div) => localStorage.setItem(CHAVE_MODO, JSON.stringify({ modo, div }));
   const esperar = (ms) => new Promise((r) => setTimeout(r, ms));

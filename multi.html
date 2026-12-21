@@ -152,7 +152,8 @@ function novaAba(opcoes = {}) {
   d.iframe = document.createElement("iframe");
   d.iframe.title = `Pulseira ${d.n}`;
   d.iframe.name = `bsn-aba${d.n}`;            // fixo por posição: identifica a pulseira virtual da aba
-  d.iframe.src = SRC + (opcoes.demo ? "&demo" : "");
+  // a aba nova começa no modo escolhido no topo
+  d.iframe.src = SRC + (opcoes.demo ? "&demo" : "") + `&modoBsn=${$("modo").value}&div=${$("div").value}`;
   d.iframe.hidden = true;
   $("main").append(d.iframe);
   disp.push(d);
@@ -317,7 +318,8 @@ function atualizar() {
 }
 
 // ------------------------------------------------------------------ modo de todas as pulseiras
-// A preferência fica no navegador: cada aba nova a lê ao abrir (bsn_ble.js).
+// Abre sempre em rastreamento, com a taxa guardada no navegador (bsn_ble.js). Uma aba nova recebe
+// pelo endereço o modo escolhido aqui (modoBsn e div).
 { const m = BsnBle.lerModo(); $("modo").value = m.modo; $("div").value = String(m.div); }
 function mostrarDiv() { $("divBox").hidden = $("modo").value !== "rastreamento"; }
 mostrarDiv();

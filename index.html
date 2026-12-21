@@ -1224,6 +1224,9 @@ async function iniciar() {
   if (servidor) { $("lnkMulti").hidden = true; connectEvents(); return; }   // multi.html é só do modo navegador
   bleReal = new BsnBle.BleBackend();
   bleDemo = window.BsnDemo ? new BsnDemo.DemoBackend() : null;
+  // ?modoBsn=completo|rastreamento&div=N: modo inicial vindo de multi.html (sem guardar)
+  const qm = new URLSearchParams(location.search), mi = qm.get("modoBsn");
+  if (mi) for (const b of [bleReal, bleDemo]) if (b) await b.definirModo(mi, Number(qm.get("div")) || b.div, false).catch(() => {});
   backend = bleReal;
   $("mac").hidden = true;
   $("btnConnect").textContent = "Conectar…";
