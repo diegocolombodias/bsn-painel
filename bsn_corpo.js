@@ -266,6 +266,22 @@
       }
       return max;
     }
+    // Postura do cotovelo desde a postura N, comparando só braço e antebraço (não depende da frente):
+    // torção = giro em torno do eixo longo (vertical na postura N), dobra = o resto (decomposição swing-twist).
+    cotovelos(caps) {
+      const r = [];
+      for (const j of ARTICULACOES) {
+        if (j.tipo !== "cotovelo") continue;
+        const ap = this.assoc[j.pai], af = this.assoc[j.filho];
+        if (!ap || !af || !caps[ap.id] || !caps[af.id]) continue;
+        const cp = this.cal && this.cal.sensores[ap.id], cf = this.cal && this.cal.sensores[af.id];
+        if (!cp || !cf) continue;
+        const X = mm(mm(cp.Rcal, tr(caps[ap.id])), mm(caps[af.id], tr(cf.Rcal)));
+        const [w, , , z] = quat(X);
+        r.push({ nome: j.nome, dobra: 2 * Math.acos(lim1(Math.hypot(w, z))) * DEG, torcao: 2 * Math.atan2(z, w) * DEG });
+      }
+      return r;
+    }
     // Braços erguidos à frente giram em torno do eixo "direita" da pessoa; o tronco inclinado à frente,
     // em torno do eixo oposto. frente = cima × direita.
     frente(caps) {
@@ -428,13 +444,15 @@
           <div class="muted c-st c-mesa-st"></div></div></li>
         <li class="c-passo" data-p="postura"><span class="c-num">2</span><div>
           <div class="c-tit">Postura</div>
-          <p>Prenda as pulseiras. A pessoa fica em pé, parada, com os braços ao lado do corpo e as palmas voltadas para as coxas.</p>
+          <p>Prenda as pulseiras. A pessoa fica em pé, parada, com os braços ao lado do corpo e as palmas voltadas para as coxas, sem torcer o punho.</p>
           <button class="c-btn c-postura">Calibrar postura</button>
           <div class="muted c-st c-postura-st"></div></div></li>
         <li class="c-passo" data-p="frente"><span class="c-num">3</span><div>
           <div class="c-tit">Frente <span class="c-opc">(obrigatório)</span></div>
-          <p>Clique e a pessoa ergue os braços estendidos <b>pela frente</b> do corpo, não pelos lados, até a horizontal, e segura
-            até 5 s (termina antes se ficar firme). Sem pulseira nos braços, ela inclina o tronco à frente.</p>
+          <p>Clique e a pessoa ergue os braços <b>pela frente</b> do corpo, não pelos lados, até a horizontal, com os
+            <b>cotovelos esticados</b> e as <b>palmas voltadas uma para a outra</b> (polegares para cima, sem virar a palma
+            para cima nem para baixo), e segura até 5 s (termina antes se ficar firme). O painel recusa se o cotovelo dobrar
+            ou o antebraço girar. Sem pulseira nos braços, ela inclina o tronco à frente.</p>
           <svg class="c-fig" viewBox="0 0 190 72" role="img" aria-label="Pessoa de lado: o braço sobe pela frente até a horizontal">
             <circle cx="40" cy="10" r="6"/><path d="M40 16 V44 M40 44 L34 66 M40 44 L46 66"/><path class="c-fig-antes" d="M40 20 L40 42"/>
             <path class="c-fig-braco" d="M40 20 L70 20"/><path class="c-fig-seta" d="M48 40 Q66 36 68 26"/>
@@ -551,12 +569,22 @@
       await esperar(() => {
         const t = agora(), g = rast.giroFrente(rast.capturar(ids, t));
         if (g < 45) { inicio = null; return { ok: false, porque: `Giro: ${fmt(g, 0)}° (precisa de 45° ou mais)`, prog: g / 90 }; }
+        // com braço e antebraço calibrados, recusa cotovelo dobrado (> 15°) ou antebraço girado (> 20°):
+        // a torção soma-se ao giro da subida e desvia a frente (visto na gravação de 21/12, 19:35)
+        const ruins = rast.cotovelos(rast.capturar(ids, t)).filter((c) => c.dobra > 15 || Math.abs(c.torcao) > 20);
+        if (ruins.length) {
+          inicio = null;
+          return { ok: false, marca: false, prog: 0, texto: "Corrija a postura:", porque: ruins.map((c) => [
+            c.dobra > 15 ? `${c.nome.toLowerCase()} dobrado ${fmt(c.dobra, 0)}°, estique o braço` : "",
+            Math.abs(c.torcao) > 20 ? `antebraço ${c.nome.split(" ").slice(1).join(" ").toLowerCase()} girado ${fmt(Math.abs(c.torcao), 0)}°, palma voltada para a outra mão, polegar para cima` : "",
+          ].filter(Boolean).join("; ")).join(" · ") };
+        }
         if (inicio == null) inicio = t;
         const seg = t - inicio;
         firme = rast.parado(ids, t, 8, 1).ok;
         if ((seg >= 1.2 && firme) || seg >= SEGURAR) return { ok: true };
         return { ok: false, texto: `Segure assim… ${Math.ceil(SEGURAR - seg)} s`, semPrazo: true, prog: seg / SEGURAR, marca: false };
-      }, "Erga os braços estendidos à frente, até a horizontal.", 45000);
+      }, "Erga os braços estendidos à frente, até a horizontal, palmas uma para a outra.", 45000);
       const r = rast.frente(rast.capturar(ids, agora()));
       if (!r) throw new Error("nenhuma pulseira de braço ou de tronco girou o bastante");
       msg(`✓ Frente medida com ${r.n} pulseira(s). Pode baixar os braços: os ângulos já aparecem.` +
