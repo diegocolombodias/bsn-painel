@@ -33,6 +33,12 @@ O botão **✎ Renomear**, no topo do painel, dá um nome a cada pulseira:
 - **Salvar**: só neste navegador (até 30 caracteres, com acentos). O nome aparece nas abas, nos cartões e nos arquivos gravados.
 - **Gravar na pulseira**: grava o nome na própria pulseira (até 10 caracteres, sem acento). Ela passa a anunciá-lo em qualquer computador, inclusive na lista do Chrome, a partir da próxima conexão.
 
+## Idioma / Language
+
+O painel abre em português. O botão **English**, no topo, passa toda a interface para o inglês (e **Português** volta), sem desconectar as pulseiras. A escolha fica guardada no navegador e vale para todas as páginas. Os nomes dos arquivos gravados e das colunas dos CSVs são os mesmos nos dois idiomas; o `LEIAME.txt` sai no idioma escolhido.
+
+**In English:** open https://diegocolombodias.github.io/bsn-painel/?lang=en or click **English** at the top of the page.
+
 ## Pulseira virtual (demonstração)
 
 Para conhecer a interface sem uma pulseira, clique em **Conectar…** e escolha **BSN-DEMO · pulseira virtual**, ou abra direto https://diegocolombodias.github.io/bsn-painel/?demo. Os dados são **simulados no navegador**: nenhuma pulseira real está conectada e nada ali é medida. Funciona em qualquer navegador, sem Bluetooth. Uma faixa no topo avisa que é demonstração e permite simular a pulseira parada na mesa, em movimento livre ou dando 3 voltas sobre a mesa (para experimentar o teste de giro).
@@ -51,4 +57,5 @@ Para conhecer a interface sem uma pulseira, clique em **Conectar…** e escolha 
 - `bsn_corpo.js`: aba Corpo (esqueleto, calibração, ângulos articulares e simulação).
 - `bsn_demo.js`: pulseira virtual de demonstração (dados simulados).
 - `bsn_filtros.js`: filtros, idênticos à referência em Python do projeto (diferença ≤ 7×10⁻⁷°).
+- `bsn_i18n.js`: tradução da interface para o inglês (só o texto exibido). Texto novo na interface precisa da tradução nele.
 - `teste_bluetooth.html`: diagnóstico da conexão.

@@ -24,6 +24,7 @@
 </style>
 </head>
 <body>
+<p style="float:right;margin:0"><button data-idioma translate="no" lang="en" title="Switch the interface to English">English</button></p>
 <h1>BSN · teste de conexão pelo navegador</h1>
 <p class="sub">Conecta direto na pulseira (Web Bluetooth) e mostra o Euler 0403. Use Chrome ou Edge.</p>
 
@@ -44,6 +45,7 @@
 <p id="info"></p>
 <div id="log"></div>
 
+<script src="bsn_i18n.js"></script>
 <script>
 // Mapa GATT (ver bsn/gatt_map.py): UUID base E40Fxxxx-1FBF-11E8-B467-0ED5F89F718B
 const u = s => `e40f${s}-1fbf-11e8-b467-0ed5f89f718b`;
@@ -56,7 +58,7 @@ const t0 = performance.now();
 function log(msg, cls = "") {
   const t = ((performance.now() - t0) / 1000).toFixed(2).padStart(7);
   const el = document.createElement("div");
-  el.textContent = `${t}s  ${msg}`;
+  el.textContent = `${t}s  ${BsnI18n.t(msg)}`;
   if (cls) el.className = cls;
   $("log").appendChild(el);
   $("log").scrollTop = 1e9;

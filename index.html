@@ -141,6 +141,7 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
   <button id="btnPause" title="Congela os gráficos para inspecionar com o cursor">Pausar</button>
   <button id="btnRec" title="Grava os fluxos ativos em CSV">● Gravar CSV</button>
   <button id="btnTheme" title="Tema">Tema: auto</button>
+  <button data-idioma translate="no" lang="en" title="Switch the interface to English">English</button>
   <a id="lnkMulti" href="multi.html" title="Uma aba por pulseira e uma aba com todas">Várias BSNs</a>
 </header>
 
@@ -366,6 +367,7 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
   </section>
 </main>
 
+<script src="bsn_i18n.js"></script>
 <script src="bsn_filtros.js"></script>
 <script src="bsn_ble.js"></script>
 <script src="bsn_corpo.js"></script>
@@ -376,7 +378,7 @@ const $ = (id) => document.getElementById(id);
 // Modo de conexão: "ble" = direto da página (Web Bluetooth, Chrome/Edge); "servidor" = tools/bsn_viewer.py.
 let backend = null;
 const css = (name) => getComputedStyle(document.body).getPropertyValue(name).trim();
-const fmt = (v, d = 2) => (v == null || Number.isNaN(v)) ? "—" : (Math.abs(v) < 0.5 * 10 ** -d ? 0 : v).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmt = (v, d = 2) => (v == null || Number.isNaN(v)) ? "—" : (Math.abs(v) < 0.5 * 10 ** -d ? 0 : v).toLocaleString(BsnI18n.locale, { minimumFractionDigits: d, maximumFractionDigits: d });
 const wrap180 = (d) => ((d + 180) % 360 + 360) % 360 - 180;
 const STREAM_LABEL = { quat: "quatérnio", raw: "raw (IMU)", euler: "euler", rotmat: "matriz", heading: "heading", gravity: "gravidade",
   euler_f: "euler filtrado", raw_f: "raw filtrado", gravity_f: "gravidade filtrada" };
@@ -449,7 +451,7 @@ class LiveChart {
     for (let s = 0; s <= windowS; s += xs) {
       ctx.fillStyle = css("--text-secondary");
       ctx.textAlign = s === 0 ? "right" : s + xs > windowS ? "left" : "center";
-      ctx.fillText(s === 0 ? "agora" : `−${s} s`, X(now - s), T + ph + 6);
+      ctx.fillText(s === 0 ? BsnI18n.t("agora") : `−${s} s`, X(now - s), T + ph + 6);
     }
     // linhas
     ctx.save(); ctx.beginPath(); ctx.rect(L, T, pw, ph); ctx.clip();
@@ -470,7 +472,7 @@ class LiveChart {
         const y = Math.min(Math.max(l.y, T + 6), T + ph - 2);
         ctx.strokeStyle = css(l.s.color); ctx.lineWidth = 2;
         ctx.beginPath(); ctx.moveTo(L + pw + 4, y); ctx.lineTo(L + pw + 12, y); ctx.stroke();
-        ctx.fillStyle = css("--text-primary"); ctx.fillText(l.s.label, L + pw + 15, y);
+        ctx.fillStyle = css("--text-primary"); ctx.fillText(BsnI18n.t(l.s.label), L + pw + 15, y);
       }
     }
     // cruz de leitura + tooltip
@@ -514,7 +516,7 @@ function niceStep(raw) {
 }
 function fmtTick(v, step) {
   const d = step >= 1 ? 0 : Math.min(3, Math.ceil(-Math.log10(step)));
-  return (Math.abs(v) < step / 1e6 ? 0 : v).toLocaleString("pt-BR", { maximumFractionDigits: d });
+  return (Math.abs(v) < step / 1e6 ? 0 : v).toLocaleString(BsnI18n.locale, { maximumFractionDigits: d });
 }
 
 const XYZ = (a, b, c) => [{ label: a, color: "--series-1" }, { label: b, color: "--series-2" }, { label: c, color: "--series-3" }];
@@ -588,7 +590,7 @@ function draw3D() {
   const M = displayMatrix();
   if (!M) {
     ctx.fillStyle = css("--text-secondary"); ctx.textAlign = "center"; ctx.font = "13px system-ui";
-    ctx.fillText("sem dados de orientação — ative o fluxo matriz ou quatérnio", W / 2, H / 2); return;
+    ctx.fillText(BsnI18n.t("sem dados de orientação — ative o fluxo matriz ou quatérnio"), W / 2, H / 2); return;
   }
   const a = 2.2, b = 1.4, h = 0.3;
   const V = [[-a, -b, -h], [a, -b, -h], [a, b, -h], [-a, b, -h], [-a, -b, h], [a, -b, h], [a, b, h], [-a, b, h]].map((v) => view(mulv(M, v)));
@@ -890,13 +892,13 @@ $("calApply").onchange = () => {
 async function loadCal(mac) {
   calLoadedFor = mac;
   try { const d = backend ? backend.calibracoes() : await (await fetch("/api/calibration")).json(); cal = d[mac] || null; } catch { cal = null; }
-  if (cal) calMsg(`Calibração carregada (${cal.method}, ${new Date(cal.date).toLocaleString("pt-BR")}).`);
+  if (cal) calMsg(`Calibração carregada (${cal.method}, ${new Date(cal.date).toLocaleString(BsnI18n.locale)}).`);
   renderCal();
 }
 function renderCal() {
   $("cGyro").textContent = cal && cal.gyroBias ? cal.gyroBias.map((x) => fmt(x / (parseFloat($("gyroLsb").value) || 32), 2)).join(" · ") : "—";
   $("cTable").textContent = cal ? (cal.tableTilt == null ? "só com 2 posições" : `${fmt(cal.tableTilt, 2)}°`) : "—";
-  $("cWhen").textContent = cal ? `${cal.method} · ${new Date(cal.date).toLocaleString("pt-BR")}` : "nenhuma";
+  $("cWhen").textContent = cal ? `${cal.method} · ${new Date(cal.date).toLocaleString(BsnI18n.locale)}` : "nenhuma";
   $("roNote").textContent = calOn() ? "Ângulos corrigidos pela calibração de nivelamento." : "Ângulos do sensor, sem calibração.";
   $("eulerSub").textContent = sigF() ? "Filtrado (Kalman) a partir da matriz corrigida pela calibração; yaw no card Filtros"
     : calOn() ? `Bruto, ${streamOn("rotmat") ? "da matriz de rotação" : "dos ângulos da pulseira"}, com a calibração; yaw no card Filtros` : "Fluxo euler do DMP, sem correção; yaw no card Filtros";
@@ -1025,7 +1027,7 @@ for (const k of F_BOOL) $(`f_${k}`).onchange = (e) => post("/api/filter", { [k]:
 $("fReset").onclick = () => { post("/api/filter", { reset: true }); charts.yaw.clear(); };
 $("fScaleFromSpin").onclick = () => {
   const turns = parseFloat($("spinTurns").value) || 1, meas = Math.abs(spin.acc.heading || 0);
-  if (meas < 90) { alert("Faça antes o teste de giro (pelo menos 1/4 de volta medida pelo heading)."); return; }
+  if (meas < 90) { alert(BsnI18n.t("Faça antes o teste de giro (pelo menos 1/4 de volta medida pelo heading).")); return; }
   const scale = Math.round(360 * turns / meas * 1000) / 1000;
   $("f_yaw_scale").value = scale; post("/api/filter", { yaw_scale: scale });
 };
@@ -1157,6 +1159,8 @@ function renderInfo(info) {
     tr.append(a, b); return tr;
   }));
 }
+// troca de idioma: refaz a tabela, que só muda quando a configuração muda (vírgula ou ponto decimal)
+window.addEventListener("bsn-idioma", () => { infoKey = ""; renderInfo(status.info || {}); });
 function renderValues() {
   const rows = [];
   for (const k of Object.keys(last).sort()) {

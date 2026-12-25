@@ -159,6 +159,7 @@ main > iframe { position: absolute; inset: 0; width: 100%; height: 100%; border:
   <span class="muted" id="modoMsg" aria-live="polite"></span>
   <button id="btnGravar" title="Inicia ou para a gravação de CSV em todas as pulseiras conectadas (cada uma baixa o próprio .zip)">● Gravar todas</button>
   <button id="btnTema" title="Tema">Tema: auto</button>
+  <button data-idioma translate="no" lang="en" title="Switch the interface to English">English</button>
   <a id="lnkUma" href="index.html" title="Painel com uma pulseira só">Uma BSN</a>
 </header>
 <nav class="abas" id="abas" aria-label="Pulseiras"></nav>
@@ -175,13 +176,14 @@ main > iframe { position: absolute; inset: 0; width: 100%; height: 100%; border:
   <section id="corpo" hidden></section>
 </main>
 
+<script src="bsn_i18n.js"></script>
 <script src="bsn_filtros.js"></script>
 <script src="bsn_ble.js"></script>
 <script src="bsn_corpo.js"></script>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const fmt = (x, d = 1) => (x == null || !isFinite(x)) ? "—" : x.toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmt = (x, d = 1) => (x == null || !isFinite(x)) ? "—" : x.toLocaleString(BsnI18n.locale, { minimumFractionDigits: d, maximumFractionDigits: d });
 const JANELA_S = 30, AMOSTRA_MS = 100;
 const ESTADO = { conectado: ["●", "--good"], conectando: ["◌", "--warning"], procurando: ["◌", "--warning"],
   erro: ["✕", "--critical"], desconectado: ["○", "--text-secondary"] };
@@ -255,7 +257,7 @@ function desenharAbas() {
     a.className = "aba" + (ativa === d.id ? " ativa" : "");
     a.title = s?.state ? `${nome(d)}: ${s.state}${s.error ? " — " + s.error : ""}` : nome(d);
     const p = document.createElement("span"); p.className = "ponto"; p.textContent = ico; p.style.color = `var(${cor})`;
-    const n = document.createElement("span"); n.textContent = nome(d);
+    const n = document.createElement("span"); n.textContent = nome(d); n.translate = false;
     a.append(p, n);
     if (s?.demo) { const dm = document.createElement("span"); dm.className = "demo"; dm.textContent = "DEMO"; a.append(dm); }
     const x = document.createElement("button");
@@ -286,7 +288,7 @@ function cartao(d) {
   if (d.cartao) return d.cartao;
   const c = document.createElement("div"); c.className = "cartao";
   c.innerHTML = `
-    <div class="topo"><span class="ponto"></span><h2></h2>
+    <div class="topo"><span class="ponto"></span><h2 translate="no"></h2>
       <input class="nome" type="text" maxlength="30" hidden aria-label="Nome da pulseira" style="width:170px">
       <span class="demo"></span><span class="spacer"></span>
       <button class="renomear" title="Dá um nome a esta pulseira (fica guardado neste navegador; vazio volta ao nome de fábrica)">✎</button>
@@ -474,7 +476,7 @@ function baixarTodas(gravs, zipf, doCorpo = []) {
   const al = alinhar(series);
   if (al) arquivos.push({ nome: "todas_alinhadas.csv", texto: al.texto });
   arquivos.push(...doCorpo);
-  const quando = (t) => new Date(t * 1000).toLocaleString("pt-BR");
+  const quando = (t) => new Date(t * 1000).toLocaleString(BsnI18n.locale);
   arquivos.push({ nome: "LEIAME.txt", texto: [
     `Gravação de ${gravs.length} pulseira(s) pelo painel BSN (multi.html), iniciada em ${inicioTodas}.`,
     "",
@@ -490,7 +492,7 @@ function baixarTodas(gravs, zipf, doCorpo = []) {
     ...(doCorpo.length ? ["", "corpo_*.csv: segmentos e ângulos articulares da aba Corpo; ver corpo_LEIAME.txt."] : []),
     al && al.n ? `Intervalo comum: ${quando(al.t0)} a ${quando(al.t1)} (${al.n} linhas).` : "Sem intervalo comum a todas as pulseiras: todas_alinhadas.csv ficou só com o cabeçalho.",
     "",
-  ].join("\n") });
+  ].map(BsnI18n.t).join("\n") });
   const blob = zipf(arquivos), link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
   link.download = `bsn_todas_${inicioTodas}.zip`;
@@ -532,7 +534,7 @@ const corpo = BsnCorpo.montarAba($("corpo"), {
     // nomes repetidos (as pulseiras virtuais, por exemplo) levam o número da aba
     const vezes = {};
     for (const p of ps) vezes[p.nome] = (vezes[p.nome] || 0) + 1;
-    for (const p of ps) if (vezes[p.nome] > 1) p.nome += ` · aba ${p.n}`;
+    for (const p of ps) if (vezes[p.nome] > 1) p.nome += BsnI18n.t(` · aba ${p.n}`);
     return ps;
   },
 });

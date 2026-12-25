@@ -13,6 +13,7 @@
 // ψ é a direção para onde a pessoa olha, no referencial das pulseiras.
 "use strict";
 (function (raiz) {
+  const I18N = raiz.BsnI18n || { t: (s) => s, locale: "pt-BR", original: (el) => el.textContent };   // bsn_i18n.js
   const RAD = Math.PI / 180, DEG = 180 / Math.PI;
   const lim1 = (x) => Math.max(-1, Math.min(1, x));
   const mm = (A, B) => A.map((r) => [0, 1, 2].map((j) => r[0] * B[0][j] + r[1] * B[1][j] + r[2] * B[2][j]));
@@ -271,7 +272,7 @@
     }
 
     // ---------------------------------------------------------- gravação, numa base de 50 Hz
-    evento(texto) { this.eventos.push(`${new Date().toLocaleTimeString("pt-BR")} ${texto}`); if (this.rec) this.rec.eventos.push(this.eventos[this.eventos.length - 1]); }
+    evento(texto) { this.eventos.push(`${new Date().toLocaleTimeString(I18N.locale)} ${texto}`); if (this.rec) this.rec.eventos.push(this.eventos[this.eventos.length - 1]); }
     gravar(on) {
       if (on) {
         const segs = SEGMENTOS.filter((s) => this.assoc[s.id]).map((s) => s.id);
@@ -285,7 +286,7 @@
       const cab2 = ["t", ...r.arts.flatMap((j) => [...TIPOS[j.tipo].chaves.map((k) => `${j.id}_${k}`), `${j.id}_parcial`])];
       const assoc = Object.entries(this.assoc).map(([s, a]) => `${SEG[s].nome} = ${this.nome(a.id)} (${a.id})`);
       const leia = [
-        `Aba Corpo do painel BSN: gravação iniciada em ${r.inicio.toLocaleString("pt-BR")}.`, "",
+        `Aba Corpo do painel BSN: gravação iniciada em ${r.inicio.toLocaleString(I18N.locale)}.`, "",
         `Altura usada no boneco: ${this.altura.toFixed(2)} m. Pulseiras: ${assoc.join("; ") || "nenhuma"}.`,
         "Base de tempo: 50 Hz; cada linha repete a última amostra recebida de cada pulseira (sem interpolação).",
         "t: segundos desde 1/1/1970, relógio deste computador.", "",
@@ -304,7 +305,7 @@
       return [
         { nome: "corpo_segmentos.csv", texto: [cab1.join(","), ...r.seg].join("\n") + "\n" },
         { nome: "corpo_angulos.csv", texto: [cab2.join(","), ...r.ang].join("\n") + "\n" },
-        { nome: "corpo_LEIAME.txt", texto: leia.join("\n") },
+        { nome: "corpo_LEIAME.txt", texto: leia.map(I18N.t).join("\n") },
       ];
     }
     registrar(agora) {
@@ -368,7 +369,7 @@
   const CORES = ["--series-1", "--series-2", "--series-3", "--series-4", "--series-5", "--series-6", "--series-7", "--series-8"];
   const VISTAS = { persp: [-35, 15], frente: [0, 2], lado: [-90, 2], cima: [0, 89] };
   const ESTADO_TXT = { ok: "ok", "sem dados": "sem dados", "sem calibração": "calibre a postura", recalibrar: "reconectou: calibre a postura de novo", "sem frente": "meça a frente (passo 3)", livre: "" };
-  const fmt = (x, d = 1) => (x == null || !isFinite(x) ? "—" : x.toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const fmt = (x, d = 1) => (x == null || !isFinite(x) ? "—" : x.toLocaleString(I18N.locale, { minimumFractionDigits: d, maximumFractionDigits: d }));
   const esperarMs = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // sec: elemento onde montar; fonte.pulseiras(): lista como em Rastreador.amostrar, com cena(c, t0) nas virtuais
@@ -388,7 +389,7 @@
     <div class="cartao">
       <h2>Pulseiras no corpo</h2>
       <div class="muted c-dica">Pulseira no punho, como relógio: <b>Antebraço</b>. Pulseira no alto do braço, perto do ombro: <b>Braço</b>.</div>
-      <div class="c-linha"><label>Segmento <select class="c-seg"></select></label> <label>Pulseira <select class="c-pul"></select></label></div>
+      <div class="c-linha"><label>Segmento <select class="c-seg"></select></label> <label>Pulseira <select class="c-pul" data-i18n="nomes"></select></label></div>
       <table class="c-assoc"></table>
     </div>
     <div class="cartao">
@@ -474,7 +475,7 @@
     async function passo(btn, fn) {
       if (ocupado) return;
       ocupado = true; cancelar = false;
-      const li = btn.closest(".c-passo"), rotulo = btn.textContent;
+      const li = btn.closest(".c-passo"), rotulo = I18N.original(btn);
       li.querySelector(".c-st").after(vivo);
       q(".c-cancelar").hidden = false; barra(null);
       for (const b of sec.querySelectorAll(".c-passos .c-btn")) b.disabled = true;
@@ -571,7 +572,8 @@
         const bola = document.createElement("span"); bola.textContent = "● "; bola.style.color = cor(CORES[a.cor % CORES.length]);
         const nome = document.createElement("span"); nome.append(bola, s.nome);
         const x = document.createElement("button"); x.textContent = "×"; x.title = "Tirar a pulseira deste segmento"; x.onclick = () => { rast.associar(s.id, null); chavePul = ""; };
-        linha(ta, [nome, rast.nome(a.id), ESTADO_TXT[estado[s.id]], x]);
+        const np = document.createElement("span"); np.textContent = rast.nome(a.id); np.translate = false;
+        linha(ta, [nome, np, ESTADO_TXT[estado[s.id]], x]);
       }
       if (!ta.children.length) linha(ta, ["Nenhuma pulseira associada ainda."]);
       // mesa: rumo de cada pulseira deitada, relativo à primeira
@@ -582,7 +584,7 @@
         faceErrada.length ? `${faceErrada.map((id) => rast.nome(id)).join(", ")} com a outra face para cima: vire para ficarem iguais.` :
         "Rumo relativo: " + deit.map((id) => `${rast.nome(id)} ${fmt(((rumo(rast.ult[id].R) - rumo(rast.ult[deit[0]].R) + 540) % 360) - 180)}°`).join(" · ");
       const c = rast.cal;
-      q(".c-postura-st").textContent = c ? `Calibrada às ${new Date(c.quando).toLocaleTimeString("pt-BR")} (há ${fmt((Date.now() - c.quando) / 60000, 0)} min), ${Object.keys(c.sensores).length} pulseira(s).` : "Ainda não calibrada.";
+      q(".c-postura-st").textContent = c ? `Calibrada às ${new Date(c.quando).toLocaleTimeString(I18N.locale)} (há ${fmt((Date.now() - c.quando) / 60000, 0)} min), ${Object.keys(c.sensores).length} pulseira(s).` : "Ainda não calibrada.";
       const feito = { mesa: Object.keys(rast.alin).length > 0, postura: !!c, frente: !!c && c.frente === "medida" };
       const atual = !c ? "postura" : !feito.frente ? "frente" : "";
       for (const li of sec.querySelectorAll(".c-passo")) {
@@ -635,7 +637,7 @@
       g.strokeStyle = sec2; g.fillStyle = sec2; g.lineWidth = 2;
       g.beginPath(); g.moveTo(f0.x, f0.y); g.lineTo(f1.x, f1.y); g.stroke();
       g.beginPath(); g.moveTo(f1.x, f1.y); g.lineTo(fa.x, fa.y); g.lineTo(fb.x, fb.y); g.closePath(); g.fill();
-      g.font = "12px system-ui"; g.fillText("frente", f1.x + 6, f1.y + 4);
+      g.font = "12px system-ui"; g.fillText(I18N.t("frente"), f1.x + 6, f1.y + 4);
 
       // ossos: [segmento (cor e seleção), ponta A, ponta B]
       const ossos = [];
@@ -700,7 +702,7 @@
       const etq = alvos.filter((it) => rast.assoc[it.id]).map((it) => {
         const t = it.id.replace(/_[de]$/, ""), u = TIRA[t] != null ? TIRA[t] : 0.5;
         const m = { x: it.a.x + (it.b.x - it.a.x) * u, y: it.a.y + (it.b.y - it.a.y) * u }, dir = m.x >= w / 2;
-        return { it, m, dir, y: m.y, txt: `${SEG[it.id].nome}: ${rast.nome(rast.assoc[it.id].id)}` + (pendente(it.id) ? " · calibrar" : "") };
+        return { it, m, dir, y: m.y, txt: I18N.t(`${SEG[it.id].nome}: ${rast.nome(rast.assoc[it.id].id)}` + (pendente(it.id) ? " · calibrar" : "")) };
       });
       g.font = "12px system-ui";
       for (const dir of [true, false]) {
