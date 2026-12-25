@@ -625,7 +625,7 @@ function draw3D() {
 function drawDial(hdg) {
   const c = $("dial"), ctx = c.getContext("2d"), dpr = window.devicePixelRatio || 1, S = c.clientWidth;
   if (S < 40) return;                          // escondido (aba de outra pulseira em multi.html)
-  if (c.width !== Math.round(S * dpr)) { c.width = c.height = Math.round(S * dpr); }
+  if (c.width !== Math.round(S * dpr) || c.height !== c.width) { c.width = c.height = Math.round(S * dpr); }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, S, S);
   const r = S / 2 - 14, cx = S / 2, cy = S / 2;
   ctx.strokeStyle = css("--axis"); ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
@@ -914,7 +914,7 @@ function renderCal() {
 function drawLevel() {
   const c = $("level"), ctx = c.getContext("2d"), dpr = window.devicePixelRatio || 1, S = c.clientWidth;
   if (S < 20) return;
-  if (c.width !== Math.round(S * dpr)) { c.width = c.height = Math.round(S * dpr); }
+  if (c.width !== Math.round(S * dpr) || c.height !== c.width) { c.width = c.height = Math.round(S * dpr); }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, S, S);
   const r = S / 2 - 8, cx = S / 2, cy = S / 2, FULL = 10; // borda = 10°
   ctx.strokeStyle = css("--axis"); ctx.lineWidth = 1;
